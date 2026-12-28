@@ -65,8 +65,8 @@ export function settlingAfterMethod(doc, cycles, todayISO) {
 function phaseBlock(doc, adapted, current, todayISO, settling) {
   // Behaviour-preserving for now: today is the reference point, so a late
   // period keeps today in the current cycle, and the far horizon matches the
-  // '9999-12-31' below. Task 9 rewrites this function. Projected cycles are
-  // filtered out of the windows until then: they are not drawn yet.
+  // '9999-12-31' below. Task 9 rewrites this function.
+  // TODO(Task 9): drop the projected filter below; projections are not drawn yet.
   const boundaries = cycleBoundaries(doc, {
     origin: adapted.available ? adapted.anchor : null,
     length: adapted.available ? adapted.length : null,

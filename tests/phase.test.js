@@ -137,11 +137,27 @@ describe('cycleWindows', () => {
   });
 
   it('omits a cycle whose next start is unknown', () => {
-    const windows = cycleWindows(doc, { boundaries: [], fromISO: '2015-03-01', toISO: '2015-04-30' });
+    const windows = cycleWindows(doc, {
+      boundaries: [{ start: '2015-03-01', nextStart: null, source: 'current', index: 0 }],
+      fromISO: '2015-03-01', toISO: '2015-04-30' });
     expect(windows).toEqual([]);
   });
 
-  it('returns nothing when no period has been logged', () => {
+  it('returns nothing for undefined boundaries', () => {
+    expect(cycleWindows(doc, { fromISO: '2015-03-01', toISO: '2015-04-30' })).toEqual([]);
+  });
+
+  it('draws a window from a boundary alone, with no spans in the doc', () => {
+    // cycleWindows reads boundaries, never doc.spans, and tolerates a bare doc.
+    const b = [{ start: '2015-03-01', nextStart: '2015-03-29', source: 'logged', index: 0 }];
+    expect(cycleWindows({}, { boundaries: b, fromISO: '2015-03-01', toISO: '2015-04-30' }).map(w => w.descent))
+      .toEqual(['2015-03-15']);
+  });
+
+  // Its claim is about cycleBoundaries (no spans, no boundaries, so no windows).
+  // The cycleWindows side is covered by 'omits a cycle whose next start is
+  // unknown', 'returns nothing for undefined boundaries' and the test above.
+  it('cycleBoundaries yields nothing, so no windows, when no period has been logged', () => {
     expect(cycleWindows({}, { boundaries: cycleBoundaries({}, {}), fromISO: '2015-03-01', toISO: '2015-04-30' })).toEqual([]);
   });
 

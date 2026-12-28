@@ -647,7 +647,7 @@ function upcomingDatesFor(summary, month) {
 
 // The fertile windows overlapping this month's grid. The next-start rule
 // (the current cycle's is PINNED) lives in cycleBoundaries and nowhere else.
-// Projected cycles are filtered out until the calendar draws them (Task 6).
+// TODO(Task 6): drop the projected filter below once the calendar draws them.
 function windowsFor(doc, summary, month) {
   const toISO = addDays(`${month}-01`, 45);
   const boundaries = cycleBoundaries(doc, {

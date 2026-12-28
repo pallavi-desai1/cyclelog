@@ -513,6 +513,14 @@ describe('phases and ovulation across every month', () => {
     expect(upcomingDatesFor(plain, '2015-04')).toContain('2015-04-23');
   });
 
+  // Present-now assertion: Tasks 6 and 9 must DELETE THIS TEST together with the
+  // temporary projected-cycle filters it guards. Without it the filters could
+  // survive and leave projected windows invisible with every test green.
+  it('TODO(Task 6/9): the temporary projected-window filters are still in place', () => {
+    expect(readFileSync(join(root, 'src/ui/app.js'), 'utf8')).toContain('TODO(Task 6)');
+    expect(readFileSync(join(root, 'src/summary.js'), 'utf8')).toContain('TODO(Task 9)');
+  });
+
   it('builds the windows through the one shared builder', () => {
     const body = functionBody(app(), 'windowsFor');
     expect(body, 'windowsFor').not.toBeNull();
