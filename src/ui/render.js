@@ -1,5 +1,5 @@
 import { days, FIXED_CAVEAT } from '../summary.js';
-import { WEEKDAYS as WEEKDAY_NAMES, MONTH_NAMES, yearsInRange } from '../calendar.js';
+import { WEEKDAYS as WEEKDAY_NAMES, MONTH_NAMES, yearsInRange, DRAWN_CYCLES } from '../calendar.js';
 
 const ENTITIES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
@@ -23,6 +23,21 @@ function phaseLabel(phase) {
   if (!phase || !phase.name || phase.name === 'unknown') return null;
   const name = phase.name === 'fertile' ? 'fertile window, predicted' : phase.name;
   return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+// The phase sentence, hedged by how far ahead the day is. Three wordings,
+// chosen on where the day came from and how many cycles out it is, against the
+// horizon the calendar draws to. Everything here arrives decided:
+// `uncertaintyDays` is null when there is no honest number, and then the floor
+// is said in words. Nothing is computed from sigma in this file.
+function phaseSentence(detail) {
+  const label = phaseLabel({ name: detail.phase });
+  if (label === null) return null;
+  if (detail.cycleSource !== 'projected') return escapeHtml(label);
+  const named = `Predicted phase — ${escapeHtml(label)}`;
+  if (detail.cyclesAhead <= DRAWN_CYCLES) return named;
+  const off = !Number.isFinite(detail.uncertaintyDays) ? 'a week or more' : `${escapeHtml(detail.uncertaintyDays)} days`;
+  return `${named}. That is ${escapeHtml(detail.cyclesAhead)} cycles ahead, so it could be off by ${off}.`;
 }
 
 // The caveat strings arrive built, in the data; this only prints them.
@@ -222,6 +237,9 @@ export function renderDay(detail, { canEdit = true } = {}) {
       : `Day ${escapeHtml(detail.cycleDay)} of this cycle`;
     parts.push(line('Cycle', cycle));
   }
+
+  const phaseText = phaseSentence(detail);
+  if (phaseText !== null) parts.push(line(detail.cycleSource === 'projected' ? '' : 'Phase', phaseText));
 
   if (detail.isFuture) parts.push(line('', 'Still to come'));
   if (detail.predicted) parts.push(line('', 'Period expected on this day'));

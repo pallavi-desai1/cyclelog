@@ -17,11 +17,12 @@ const sw = () => readFileSync(join(root, 'sw.js'), 'utf8');
 async function loadWindowFns() {
   const { cycleWindows, cycleBoundaries } = await import('../src/phase.js');
   const { addDays } = await import('../src/dates.js');
+  const { DRAWN_CYCLES } = await import('../src/calendar.js');
   const text = app();
-  const start = text.indexOf('const DRAWN_CYCLES');
+  const start = text.indexOf('// Every fertile window overlapping');
   const end = text.indexOf('\n}\n', text.indexOf('function windowsFor(')) + 2;
-  return new Function('cycleBoundaries', 'cycleWindows', 'addDays',
-    `${text.slice(start, end)}\nreturn { windowsFor, windowsForPanel, DRAWN_CYCLES };`)(cycleBoundaries, cycleWindows, addDays);
+  return new Function('cycleBoundaries', 'cycleWindows', 'addDays', 'DRAWN_CYCLES',
+    `${text.slice(start, end)}\nreturn { windowsFor, windowsForPanel, DRAWN_CYCLES };`)(cycleBoundaries, cycleWindows, addDays, DRAWN_CYCLES);
 }
 
 // Extracts the balanced-brace body of `function name(...) { ... }` from the

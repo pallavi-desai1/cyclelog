@@ -3,7 +3,7 @@ import { buildSummary, FIXED_CAVEAT } from '../src/summary.js';
 import {
   escapeHtml, renderSummary, renderCalendar, renderDay, renderMonthPicker,
 } from '../src/ui/render.js';
-import { monthGrid } from '../src/calendar.js';
+import { monthGrid, DRAWN_CYCLES } from '../src/calendar.js';
 
 const spans = () => [
   { start: '2015-01-01', end: null, source: 'test' },
@@ -338,6 +338,83 @@ describe('the day panel', () => {
     isFertile: false, isDescent: false, fromTest: false, caveat: null,
   };
   const detail = (overrides = {}) => ({ ...base, ...overrides });
+
+  describe('the phase line', () => {
+    const far = (overrides = {}) => renderDay(detail({ phase: 'follicular', cycleSource: 'projected', cyclesAhead: 5, uncertaintyDays: 10, ...overrides }));
+
+    it('names a past phase plainly', () => {
+      const html = renderDay(detail({ phase: 'luteal', cycleSource: 'logged', cyclesAhead: 0, uncertaintyDays: null }));
+      expect(html).toContain('Luteal');
+      expect(html).not.toMatch(/Predicted phase|cycles ahead|could be off/);
+    });
+
+    it('names the current cycle plainly too', () => {
+      const html = renderDay(detail({ phase: 'luteal', cycleSource: 'current', cyclesAhead: 0, uncertaintyDays: null }));
+      expect(html).toContain('Luteal');
+      expect(html).not.toMatch(/Predicted phase|cycles ahead|could be off/);
+    });
+
+    it('marks a near-future phase as predicted', () => {
+      const html = renderDay(detail({ phase: 'follicular', cycleSource: 'projected', cyclesAhead: 1, uncertaintyDays: 2 }));
+      expect(html).toMatch(/Predicted phase/);
+      expect(html).not.toMatch(/cycles ahead/);
+    });
+
+    it('still reads as near on the last drawn cycle, and as far on the first undrawn one', () => {
+      const edge = n => renderDay(detail({ phase: 'follicular', cycleSource: 'projected', cyclesAhead: n, uncertaintyDays: 6 }));
+      expect(edge(DRAWN_CYCLES)).not.toMatch(/cycles ahead/);
+      expect(edge(DRAWN_CYCLES + 1)).toContain(`${DRAWN_CYCLES + 1} cycles ahead`);
+    });
+
+    it('carries the distance and the error past the drawn horizon', () => {
+      const html = far();
+      expect(html).toContain('5 cycles ahead');
+      expect(html).toContain('10 days');
+      expect(html).toContain('could be off by');
+    });
+
+    it('falls back to a qualitative floor when no honest number exists', () => {
+      const html = far({ uncertaintyDays: null });
+      expect(html).toContain('5 cycles ahead');
+      expect(html).toContain('a week or more');
+      expect(html).not.toMatch(/0 days|null/);
+    });
+
+    it('prints nothing for an unknown phase', () => {
+      expect(renderDay(detail({ phase: 'unknown' }))).not.toMatch(/Phase/);
+      expect(far({ phase: 'unknown', uncertaintyDays: null })).not.toMatch(/Phase|null|cycles ahead/);
+    });
+
+    it('prints nothing when the detail carries no phase at all', () => {
+      expect(renderDay(detail())).not.toMatch(/Phase|null|undefined/);
+    });
+
+    it('on a fertile projected day, says the phase and carries the caveat, once each, without contradiction', () => {
+      const html = renderDay(detail({
+        phase: 'fertile', cycleSource: 'projected', cyclesAhead: 5, uncertaintyDays: 10,
+        isFertile: true, caveat: { fixed: 'FIXED', uncertainty: null },
+      }));
+      expect(html).toContain('could be off by 10 days');
+      expect(html.match(/FIXED/g)).toHaveLength(1);
+      expect(html.match(/class="caveat"/g)).toHaveLength(1);
+      expect(html.match(/Predicted phase/g)).toHaveLength(1);
+      expect(html).not.toMatch(/safe|infertile|not fertile/i);
+    });
+
+    it('a fertile day with no caveat passed still fails safe to the fixed warning, once', () => {
+      const html = renderDay(detail({ phase: 'fertile', cycleSource: 'projected', cyclesAhead: 5, uncertaintyDays: null, isFertile: true }));
+      expect(html.match(/class="caveat"/g)).toHaveLength(1);
+    });
+
+    it('reads the same on her partner\'s screen, with no edit control', () => {
+      const d = detail({ phase: 'follicular', cycleSource: 'projected', cyclesAhead: 5, uncertaintyDays: 10 });
+      const theirs = renderDay(d, { canEdit: false });
+      expect(theirs).toContain('5 cycles ahead');
+      expect(theirs).toContain('10 days');
+      expect(theirs).not.toMatch(/edit-day|<button|<input|<textarea/);
+      expect(theirs).toBe(renderDay(d).replace(/<button id="edit-day"[^<]*<\/button>/, ''));
+    });
+  });
 
   it('heads the panel with the date', () => {
     expect(renderDay(detail())).toContain('10 March 2015');

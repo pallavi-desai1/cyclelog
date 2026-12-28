@@ -7,6 +7,14 @@ export const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 // cycles is comfortably under this.
 export const MAX_PROJECTED = 2000;
 
+// How many projected cycles get a coloured mark on the grid. Three, because the
+// positional uncertainty of projection n grows as n x sigma: by the third a
+// sigma of around 2 days puts the window's position within roughly +/-6 days,
+// wider than the six-day window itself. Past that, a precise block on a grid
+// asserts a precision the model does not have. The panel can hedge in words;
+// a coloured cell cannot. This bounds what is DRAWN, never what is NAMED.
+export const DRAWN_CYCLES = 3;
+
 export const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
