@@ -4,7 +4,7 @@ import { predict } from './predict.js';
 import { currentEpisode, naturalCycles } from './episodes.js';
 import { divergenceSeries, meanShift, meanShiftByEpisode } from './divergence.js';
 import { diffDays } from './dates.js';
-import { cycleWindows, phaseAt, nextStartForDoc, cycleBoundaries } from './phase.js';
+import { cycleWindows, phaseAt, cycleBoundaries } from './phase.js';
 
 export const FIXED_CAVEAT = 'Fertile days are predicted from your own past cycle lengths. '
   + 'This is not contraception \u2014 a day without a mark is not a safe day.';
@@ -63,18 +63,18 @@ export function settlingAfterMethod(doc, cycles, todayISO) {
 }
 
 function phaseBlock(doc, adapted, current, todayISO, settling) {
-  const nextStartFor = nextStartForDoc(doc, {
-    anchor: adapted.available ? adapted.anchor : null,
-    length: adapted.available ? adapted.length : null,
-  });
-  const windows = cycleWindows(doc, { nextStartFor, fromISO: '0000-01-01', toISO: '9999-12-31' });
   // Behaviour-preserving for now: today is the reference point, so a late
   // period keeps today in the current cycle, and the far horizon matches the
-  // '9999-12-31' above. Task 9 rewrites this function.
+  // '9999-12-31' below. Task 9 rewrites this function. Projected cycles are
+  // filtered out of the windows until then: they are not drawn yet.
   const boundaries = cycleBoundaries(doc, {
     origin: adapted.available ? adapted.anchor : null,
     length: adapted.available ? adapted.length : null,
     horizonISO: '9999-12-31',
+  });
+  const windows = cycleWindows(doc, {
+    boundaries: boundaries.filter(b => b.source !== 'projected'),
+    fromISO: '0000-01-01', toISO: '9999-12-31',
   });
   const name = phaseAt(doc, todayISO, { boundaries, periodLength: null, asOfISO: todayISO, windows });
   const w = windows.find(x => x.cycleStart === current?.start) ?? null;

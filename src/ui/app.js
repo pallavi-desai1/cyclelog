@@ -20,7 +20,7 @@ import {
   monthGrid, monthOf, shiftMonth, monthLabel, projectedDates, monthRange, clampMonth,
 } from '../calendar.js';
 import { dayDetail } from '../day.js';
-import { cycleWindows, nextStartForDoc } from '../phase.js';
+import { cycleWindows, cycleBoundaries } from '../phase.js';
 import {
   renderSummary, renderCalendar, renderDay, renderMonthPicker,
 } from './render.js';
@@ -646,16 +646,19 @@ function upcomingDatesFor(summary, month) {
 }
 
 // The fertile windows overlapping this month's grid. The next-start rule
-// (the current cycle's is PINNED) lives in nextStartForDoc and nowhere else.
+// (the current cycle's is PINNED) lives in cycleBoundaries and nowhere else.
+// Projected cycles are filtered out until the calendar draws them (Task 6).
 function windowsFor(doc, summary, month) {
-  const nextStartFor = nextStartForDoc(doc, {
-    anchor: summary.adapted.anchor,
+  const toISO = addDays(`${month}-01`, 45);
+  const boundaries = cycleBoundaries(doc, {
+    origin: summary.adapted.anchor,
     length: summary.adapted.length,
+    horizonISO: toISO,
   });
   return cycleWindows(doc, {
-    nextStartFor,
+    boundaries: boundaries.filter(b => b.source !== 'projected'),
     fromISO: addDays(`${month}-01`, -10),
-    toISO: addDays(`${month}-01`, 45),
+    toISO,
   });
 }
 

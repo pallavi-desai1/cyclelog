@@ -35,7 +35,7 @@ export const MAX_PROJECTED_CYCLES = HORIZON_MONTHS * 31;
 // only: projection n starts at firstNext + round(length * (n - 1)), still one
 // rounding per offset. The current cycle's nextStart stays the ARITHMETIC
 // origin + round(length) on purpose: the test override is applied exactly once,
-// in cycleWindows (see the comment on nextStartForDoc). Handing the current
+// in cycleWindows (see the comment on cycleWindows). Handing the current
 // cycle an already-moved date would make cycleWindows find the test inside the
 // window it just created and report fromTest: false. Do not "unify" the two.
 // A firstNext that is not a non-empty string is ignored.
@@ -172,54 +172,28 @@ function suppressed(doc, iso) {
   return covered && effect !== 'none';
 }
 
-// One window per cycle with a known next start, overlapping [fromISO, toISO].
-// `nextStartFor` is supplied by the caller (logged next period, or the pinned
-// projection for the current cycle) so this module needs no clock and no
-// import of predict.js. Suppression is judged at the descent day only: a window
-// is shown whole or not at all, since a window cut at a method boundary would
-// read as a narrower, more precise claim than the six days really are.
-export function cycleWindows(doc, { nextStartFor, fromISO, toISO }) {
-  const starts = (doc?.spans ?? []).map(s => s.start).sort();
+// One window per boundary (cycleBoundaries: logged, current and projected
+// cycles alike), overlapping [fromISO, toISO]. The boundaries carry every next
+// start, so this module needs no clock and no import of predict.js. Each window
+// carries `cycleStart` (phaseAt matches on it) and the boundary's `source` and
+// `index`. The test override is applied here, exactly once, to the arithmetic
+// next start: never pass an already-moved date, or the test would sit inside
+// the window it created and fromTest would read false. Suppression is judged at
+// the POST-override descent day (w.descent), never the arithmetic one, and a
+// window is shown whole or not at all: one cut at a method boundary would read
+// as a narrower, more precise claim than the six days really are.
+export function cycleWindows(doc, { boundaries, fromISO, toISO }) {
   const out = [];
-  for (const cycleStart of starts) {
-    const nextStart = nextStartFor(cycleStart);
+  for (const { start: cycleStart, nextStart, source, index } of boundaries ?? []) {
     if (nextStart == null) continue;
     const base = windowFor(descentFor(nextStart), cycleStart);
     if (base === null) continue;
     const w = applyTestOverride(base, firstPositiveTest(doc, cycleStart, nextStart), cycleStart);
     if (w.from > toISO || w.to < fromISO) continue;
     if (suppressed(doc, w.descent)) continue;
-    out.push({ ...w, cycleStart });
+    out.push({ ...w, cycleStart, source, index });
   }
   return out;
-}
-
-// The one place the "next start" of each cycle is decided, shared by the
-// summary and the calendar so the two cannot diverge. A cycle with a logged
-// following period uses that date. The CURRENT cycle (the anchor's) uses the
-// PINNED first projection, anchor + round(length): the date the period was
-// actually due. It must not be the first projection on or after today
-// (predict.js's projectForward): that advances with the clock, and
-// descent = nextStart - 14 would advance with it, so a late period would drag
-// the fertile window forward a day per day and un-mark days it marked
-// yesterday. Pinned, the window holds still and falls into the past.
-// It returns the ARITHMETIC date only. A positive test outside the window is
-// applied once, by cycleWindows (applyTestOverride), which then reports
-// fromTest truthfully; applying movedNextStart here as well would hand
-// cycleWindows an already-moved date, find the test inside the window, and
-// lose the provenance.
-//
-// The rounding below mirrors predict.js's firstProjection, which this module
-// may not import (predict.js imports this one); a test pins their equality.
-export function nextStartForDoc(doc, { anchor, length }) {
-  const starts = (doc?.spans ?? []).map(s => s.start).sort();
-  return function nextStartFor(cycleStartISO) {
-    const following = starts.find(s => s > cycleStartISO);
-    if (following !== undefined) return following;
-    if (!anchor || cycleStartISO !== anchor) return null;
-    if (!Number.isFinite(length) || !(length > 0)) return null;
-    return addDays(anchor, Math.round(length));
-  };
 }
 
 // The cycle of `boundaries` that contains `iso`, or null. `asOfISO` is the

@@ -6,7 +6,7 @@ import { diffDays } from '../src/dates.js';
 import { firstProjection } from '../src/predict.js';
 import {
   LUTEAL_DAYS, WINDOW_DAYS, DESCENT_POSITION,
-  descentFor, windowFor, firstPositiveTest, applyTestOverride, cycleWindows, phaseAt, movedNextStart, nextStartForDoc,
+  descentFor, windowFor, firstPositiveTest, applyTestOverride, cycleWindows, phaseAt, movedNextStart,
   cycleBoundaries, HORIZON_MONTHS, MAX_PROJECTED_CYCLES, cycleFor,
 } from '../src/phase.js';
 
@@ -121,50 +121,80 @@ describe('applyTestOverride', () => {
 describe('cycleWindows', () => {
   const doc = { spans: [{ start: '2015-03-01', end: '2015-03-05' },
                         { start: '2015-03-29', end: '2015-04-02' }] };
-  const logged = start => ({ '2015-03-01': '2015-03-29', '2015-03-29': '2015-04-26' }[start] ?? null);
+  // Logged pair 03-01..03-29, then the current cycle 03-29..04-26. The horizon
+  // equals the origin so no projection is added.
+  const boundaries = cycleBoundaries(doc, { origin: '2015-03-29', length: 28, horizonISO: '2015-03-29' });
 
   it('builds one window per cycle that has a next start', () => {
-    const windows = cycleWindows(doc, { nextStartFor: logged, fromISO: '2015-03-01', toISO: '2015-04-30' });
+    const windows = cycleWindows(doc, { boundaries, fromISO: '2015-03-01', toISO: '2015-04-30' });
     expect(windows.map(w => w.descent)).toEqual(['2015-03-15', '2015-04-12']);
     expect(windows.map(w => w.cycleStart)).toEqual(['2015-03-01', '2015-03-29']);
   });
 
   it('keeps only windows overlapping the requested range', () => {
-    const windows = cycleWindows(doc, { nextStartFor: logged, fromISO: '2015-04-01', toISO: '2015-04-30' });
+    const windows = cycleWindows(doc, { boundaries, fromISO: '2015-04-01', toISO: '2015-04-30' });
     expect(windows.map(w => w.descent)).toEqual(['2015-04-12']);
   });
 
   it('omits a cycle whose next start is unknown', () => {
-    const windows = cycleWindows(doc, { nextStartFor: () => null, fromISO: '2015-03-01', toISO: '2015-04-30' });
+    const windows = cycleWindows(doc, { boundaries: [], fromISO: '2015-03-01', toISO: '2015-04-30' });
     expect(windows).toEqual([]);
   });
 
   it('returns nothing when no period has been logged', () => {
-    expect(cycleWindows({}, { nextStartFor: logged, fromISO: '2015-03-01', toISO: '2015-04-30' })).toEqual([]);
+    expect(cycleWindows({}, { boundaries: cycleBoundaries({}, {}), fromISO: '2015-03-01', toISO: '2015-04-30' })).toEqual([]);
   });
 
   it('skips a cycle too short to hold a window instead of throwing', () => {
     const short = { spans: [{ start: '2015-03-01' }] };
-    expect(cycleWindows(short, { nextStartFor: () => '2015-03-10', fromISO: '2015-03-01', toISO: '2015-03-31' })).toEqual([]);
+    expect(cycleWindows(short, {
+      boundaries: [{ start: '2015-03-01', nextStart: '2015-03-10', source: 'current', index: 0 }],
+      fromISO: '2015-03-01', toISO: '2015-03-31',
+    })).toEqual([]);
   });
 
   it('recentres on a positive ovulation test and reports fromTest', () => {
     const tested = { ...doc, days: { '2015-03-22': { tests: { ovulation: 'positive' } } } };
-    const windows = cycleWindows(tested, { nextStartFor: logged, fromISO: '2015-03-01', toISO: '2015-03-31' });
+    const windows = cycleWindows(tested, { boundaries, fromISO: '2015-03-01', toISO: '2015-03-31' });
     expect(windows[0]).toMatchObject({ descent: '2015-03-22', fromTest: true, testedOn: '2015-03-22' });
+  });
+
+  it('builds a window for a projected cycle', () => {
+    const pdoc = { spans: [{ start: '2015-02-26' }] };
+    const boundaries = cycleBoundaries(pdoc, { origin: '2015-02-26', length: 28, horizonISO: '2015-12-31' });
+    const w = cycleWindows(pdoc, { boundaries, fromISO: '2015-04-01', toISO: '2015-04-30' });
+    expect(w.map(x => `${x.from}..${x.to}`)).toEqual(['2015-04-05..2015-04-10']);
+    expect(w[0]).toMatchObject({ cycleStart: '2015-03-26', descent: '2015-04-09', source: 'projected', index: 1 });
+  });
+
+  it('carries source and index from the boundary', () => {
+    const b = cycleBoundaries(doc, { origin: '2015-03-29', length: 28, horizonISO: '2015-04-26' });
+    const w = cycleWindows(doc, { boundaries: b, fromISO: '2015-03-01', toISO: '2015-06-30' });
+    expect(w.map(x => [x.source, x.index])).toEqual([['logged', 0], ['current', 0], ['projected', 1]]);
+  });
+
+  it('judges suppression at the post-override descent, not the arithmetic one', () => {
+    // Arithmetic descent 03-15; a positive on 03-22 moves it to 03-22. An implant
+    // covers only 03-20..03-25, so only the moved descent is suppressed.
+    const sdoc = { spans: [{ start: '2015-03-01' }],
+      days: { '2015-03-22': { tests: { ovulation: 'positive' } } },
+      birthControl: [{ method: 'implant', startedOn: '2015-03-20', endedOn: '2015-03-25', expectedEffect: 'suppress' }] };
+    const boundaries = cycleBoundaries(sdoc, { origin: '2015-03-01', length: 28, horizonISO: '2015-03-01' });
+    expect(cycleWindows(sdoc, { boundaries, fromISO: '2015-03-01', toISO: '2015-03-31' })).toEqual([]);
   });
 
   it('sorts spans before walking them', () => {
     const unsorted = { spans: [doc.spans[1], doc.spans[0]] };
-    const windows = cycleWindows(unsorted, { nextStartFor: logged, fromISO: '2015-03-01', toISO: '2015-04-30' });
+    const windows = cycleWindows(unsorted, { boundaries, fromISO: '2015-03-01', toISO: '2015-04-30' });
     expect(windows.map(w => w.cycleStart)).toEqual(['2015-03-01', '2015-03-29']);
   });
 });
 
 describe('cycleWindows suppression', () => {
   const spans = [{ start: '2015-03-01', end: '2015-03-05' }, { start: '2015-03-29' }];
-  const logged = () => '2015-03-29';
-  const range = { nextStartFor: logged, fromISO: '2015-03-01', toISO: '2015-03-31' };
+  // Only the logged pair 03-01..03-29 (no origin, so no current cycle).
+  const boundaries = cycleBoundaries({ spans }, {});
+  const range = { boundaries, fromISO: '2015-03-01', toISO: '2015-03-31' };
   const withEpisode = episode => ({ spans, birthControl: [episode] });
 
   it('draws no window when the descent day is governed by a suppressing method', () => {
@@ -265,10 +295,10 @@ describe('cycleWindows suppression', () => {
 describe('cycleWindows and a late period', () => {
   it('holds the current cycle’s window where it was predicted when a period is late', () => {
     const doc = { spans: [{ start: '2015-03-01', end: '2015-03-05' }] };
-    // The caller pins the next start (Ruling 5), so the same window comes back
+    // The current cycle's next start is pinned (Ruling 5), so the same window comes back
     // however late it gets. cycleWindows must not consult a clock of its own.
-    const pinned = () => '2015-03-29';
-    const windows = cycleWindows(doc, { nextStartFor: pinned, fromISO: '2015-03-01', toISO: '2015-05-31' });
+    const boundaries = cycleBoundaries(doc, { origin: '2015-03-01', length: 28, horizonISO: '2015-03-01' });
+    const windows = cycleWindows(doc, { boundaries, fromISO: '2015-03-01', toISO: '2015-05-31' });
     expect(windows.map(w => w.descent)).toEqual(['2015-03-15']);
   });
 
@@ -332,7 +362,7 @@ describe('phaseAt', () => {
     // arithmetic flags is the one direction this feature may not fail in.
     const short = { spans: [{ start: '2015-03-01', end: '2015-03-05' }, { start: '2015-03-22' }] };
     const w = cycleWindows(short, {
-      nextStartFor: () => '2015-03-22', fromISO: '2015-03-01', toISO: '2015-03-31',
+      boundaries: cycleBoundaries(short, {}), fromISO: '2015-03-01', toISO: '2015-03-31',
     });
     const input = {
       boundaries: cycleBoundaries(short, { origin: '2015-03-22', length: 28, horizonISO: '2015-12-31' }),
@@ -382,50 +412,40 @@ describe('movedNextStart on a hormonal method', () => {
   });
 });
 
-describe('nextStartForDoc', () => {
+describe('cycleBoundaries current cycle vs firstProjection', () => {
   const d = {
     spans: [{ start: '2015-01-01' }, { start: '2015-01-29' }, { start: '2015-02-26' }],
   };
-
-  it('returns the logged following start for a cycle that has one', () => {
-    const f = nextStartForDoc(d, { anchor: '2015-02-26', length: 28 });
-    expect(f('2015-01-01')).toBe('2015-01-29');
-    expect(f('2015-01-29')).toBe('2015-02-26');
-  });
+  const current = (doc, opts) => cycleBoundaries(doc, { horizonISO: '2015-12-31', ...opts })
+    .find(x => x.source === 'current');
 
   it('pins the current cycle to the first projection, with no clock to advance it', () => {
     // 2015-02-26 + 28 = 2015-03-26. Nothing in the signature is a date today.
-    const f = nextStartForDoc(d, { anchor: '2015-02-26', length: 28 });
-    expect(f('2015-02-26')).toBe('2015-03-26');
-    expect(f('2015-02-26')).toBe(firstProjection('2015-02-26', 28));
+    expect(current(d, { origin: '2015-02-26', length: 28 }).nextStart).toBe('2015-03-26');
+    expect(current(d, { origin: '2015-02-26', length: 28 }).nextStart).toBe(firstProjection('2015-02-26', 28));
   });
 
   it('rounds a fractional length the way firstProjection does', () => {
     // round(28.5) = 29; 2015-02-26 + 29 = 2015-03-27.
-    const f = nextStartForDoc(d, { anchor: '2015-02-26', length: 28.5 });
-    expect(f('2015-02-26')).toBe('2015-03-27');
-    expect(f('2015-02-26')).toBe(firstProjection('2015-02-26', 28.5));
+    expect(current(d, { origin: '2015-02-26', length: 28.5 }).nextStart).toBe('2015-03-27');
+    expect(current(d, { origin: '2015-02-26', length: 28.5 }).nextStart).toBe(firstProjection('2015-02-26', 28.5));
   });
 
-  it('declines to name a next start when there is no prediction to pin', () => {
-    const f = nextStartForDoc(d, { anchor: null, length: null });
-    expect(f('2015-02-26')).toBeNull();
-    expect(f('2015-01-29')).toBe('2015-02-26');
+  it('declines to name a current cycle when there is no prediction to pin', () => {
+    expect(current(d, { origin: null, length: null })).toBeUndefined();
   });
 
-  it('names no pinned start for a cycle that is not the anchor\u2019s', () => {
+  it('names no current cycle when the origin is not the latest logged start', () => {
     // The anchor 2015-03-05 is not the last logged start (2015-02-26), so the
     // projection does not belong to that cycle and nothing is claimed.
-    const f = nextStartForDoc(d, { anchor: '2015-03-05', length: 28 });
-    expect(f('2015-02-26')).toBeNull();
+    expect(current(d, { origin: '2015-03-05', length: 28 })).toBeUndefined();
   });
 
-  it('returns the arithmetic date even when a positive test exists; cycleWindows applies the override', () => {
+  it('keeps the arithmetic date even when a positive test exists; cycleWindows applies the override', () => {
     // Positive on 03-16 is outside 03-08..03-13, but the override is applied once,
     // in cycleWindows, so the pinned date stays 02-26 + 28 = 03-26.
     const withTest = { ...d, days: { '2015-03-16': { tests: { ovulation: 'positive' } } } };
-    const f = nextStartForDoc(withTest, { anchor: '2015-02-26', length: 28 });
-    expect(f('2015-02-26')).toBe('2015-03-26');
+    expect(current(withTest, { origin: '2015-02-26', length: 28 }).nextStart).toBe('2015-03-26');
   });
 });
 

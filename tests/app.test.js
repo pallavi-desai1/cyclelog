@@ -516,16 +516,16 @@ describe('phases and ovulation across every month', () => {
   it('builds the windows through the one shared builder', () => {
     const body = functionBody(app(), 'windowsFor');
     expect(body, 'windowsFor').not.toBeNull();
-    expect(body).toMatch(/nextStartForDoc\(/);
+    expect(body).toMatch(/cycleBoundaries\(/);
     expect(body).toMatch(/cycleWindows\(/);
-    // Pinned in nextStartForDoc, once: never re-derived here.
+    // Pinned in cycleBoundaries, once: never re-derived here.
     expect(app()).not.toMatch(/projectForward|firstProjection/);
   });
 
   it('draws fertile marks on the partner\'s narrowest-scope copy, and none under a suppressing method', async () => {
     // Design §12's named mitigation for his screen diverging from hers: the
     // real round trip, scope projection to grid, through the real windowsFor.
-    const { cycleWindows, nextStartForDoc } = await import('../src/phase.js');
+    const { cycleWindows, cycleBoundaries } = await import('../src/phase.js');
     const { addDays } = await import('../src/dates.js');
     const { projectDocument } = await import('../src/sync/scope.js');
     const { buildSummary } = await import('../src/summary.js');
@@ -533,8 +533,8 @@ describe('phases and ovulation across every month', () => {
     const text = app();
     const start = text.indexOf('function windowsFor(');
     const end = text.indexOf('\n}\n', start) + 2;
-    const windowsFor = new Function('nextStartForDoc', 'cycleWindows', 'addDays',
-      `${text.slice(start, end)}\nreturn windowsFor;`)(nextStartForDoc, cycleWindows, addDays);
+    const windowsFor = new Function('cycleBoundaries', 'cycleWindows', 'addDays',
+      `${text.slice(start, end)}\nreturn windowsFor;`)(cycleBoundaries, cycleWindows, addDays);
 
     const hers = {
       version: 1, days: {}, gaps: [],
@@ -570,13 +570,13 @@ describe('phases and ovulation across every month', () => {
   });
 
   it('actually builds windows from the doc, and returns none when she has no anchor', async () => {
-    const { cycleWindows, nextStartForDoc } = await import('../src/phase.js');
+    const { cycleWindows, cycleBoundaries } = await import('../src/phase.js');
     const { addDays } = await import('../src/dates.js');
     const text = app();
     const start = text.indexOf('function windowsFor(');
     const end = text.indexOf('\n}\n', start) + 2;
-    const windowsFor = new Function('nextStartForDoc', 'cycleWindows', 'addDays',
-      `${text.slice(start, end)}\nreturn windowsFor;`)(nextStartForDoc, cycleWindows, addDays);
+    const windowsFor = new Function('cycleBoundaries', 'cycleWindows', 'addDays',
+      `${text.slice(start, end)}\nreturn windowsFor;`)(cycleBoundaries, cycleWindows, addDays);
     const doc = { spans: [
       { start: '2016-01-01', end: '2016-01-05', source: 'test' },
       { start: '2016-01-29', end: '2016-02-02', source: 'test' },
