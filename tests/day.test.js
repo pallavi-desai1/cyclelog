@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { dayLabel, dayDetail } from '../src/day.js';
+import { cycleBoundaries, cycleWindows } from '../src/phase.js';
 
 const doc = (overrides = {}) => ({
   version: 1, days: {}, spans: [], gaps: [], birthControl: [], ...overrides,
@@ -232,5 +233,79 @@ describe('context for the day', () => {
     const detail = on('2015-03-10');
     expect(detail.date).toBe('2015-03-10');
     expect(detail.label).toBe('10 March 2015');
+  });
+});
+
+describe('the phase of the day', () => {
+  // HISTORY's three spans with no open method: an open 'regulate' episode
+  // would silence every projected phase to 'unknown'.
+  const CLEAN = { ...HISTORY, birthControl: [] };
+  const boundaries = cycleBoundaries(CLEAN, { origin: '2015-02-26', length: 28, horizonISO: '2016-12-31' });
+  const probe = (date, options = {}, d = CLEAN) => dayDetail(d, date, {
+    todayISO: '2015-03-10', boundaries, periodLength: 5, ...options,
+  });
+
+  it('names the phase and how far ahead the cycle is', () => {
+    // Projection 1 runs 03-26 .. 04-23; its window is 04-05..04-10, so 04-10 is
+    // the window's last day.
+    expect(probe('2015-04-10')).toMatchObject({ phase: 'fertile', cycleSource: 'projected', cyclesAhead: 1 });
+    expect(probe('2015-04-15')).toMatchObject({ phase: 'luteal', cycleSource: 'projected', cyclesAhead: 1 });
+    expect(probe('2015-01-02')).toMatchObject({ phase: 'period', cycleSource: 'logged', cyclesAhead: 0 });
+    expect(probe('2015-03-01')).toMatchObject({ phase: 'period', cycleSource: 'current', cyclesAhead: 0 });
+  });
+
+  it('counts the cycle day within the day own cycle, not from the last logged period', () => {
+    // 2015-04-10 is day 16 of projected cycle 1 (starts 2015-03-26), not day 44
+    // counted from the anchor.
+    expect(probe('2015-04-10').cycleDay).toBe(16);
+  });
+
+  it('counts a logged cycle from its own start too', () => {
+    // 01-20 sits in the logged cycle 01-01 -> 01-29.
+    expect(probe('2015-01-20')).toMatchObject({ cycleStart: '2015-01-01', cycleDay: 20, cycleSource: 'logged' });
+  });
+
+  it('scales the uncertainty linearly with cycles ahead', () => {
+    // Projection starts: 03-26, 04-23, 05-21, 06-18, 07-16, 08-13. 08-05 is
+    // in the fifth.
+    expect(probe('2015-08-05', { sigma: 2 })).toMatchObject({ cyclesAhead: 5, uncertaintyDays: 10 });
+    expect(probe('2015-04-10', { sigma: 2 }).uncertaintyDays).toBe(2);
+  });
+
+  it('withholds a number rather than printing a fabricated zero', () => {
+    expect(probe('2015-04-10', { sigma: 0 }).uncertaintyDays).toBeNull();
+    expect(probe('2015-04-10', { sigma: null }).uncertaintyDays).toBeNull();
+    expect(probe('2015-04-10', { sigma: Infinity }).uncertaintyDays).toBeNull();
+    expect(probe('2015-04-10', { sigma: NaN }).uncertaintyDays).toBeNull();
+    // Rounds to zero: 1 cycle x 0.4.
+    expect(probe('2015-04-10', { sigma: 0.4 }).uncertaintyDays).toBeNull();
+    // Logged and current cycles are not ahead of anything.
+    expect(probe('2015-03-10', { sigma: 2 }).uncertaintyDays).toBeNull();
+  });
+
+  it('resolves a late day by the reference date it is given', () => {
+    // 03-28 is past the current cycle's end (03-26). Once 03-28 has happened it
+    // is a late day of the current cycle; before that it is projection 1.
+    const late = probe('2015-03-28', { todayISO: '2015-03-30' });
+    expect(late).toMatchObject({ cycleSource: 'current', cyclesAhead: 0, cycleDay: 31 });
+    const ahead = probe('2015-03-28', { todayISO: '2015-03-10' });
+    expect(ahead).toMatchObject({ cycleSource: 'projected', cyclesAhead: 1, cycleDay: 3, phase: 'period' });
+    expect(late.phase).not.toBe('period');
+  });
+
+  it('names a test-moved fertile day fertile, in agreement with the mark', () => {
+    // A positive on 03-14 sits outside the arithmetic window (03-07..03-12)
+    // and moves it to 03-10..03-15.
+    const tested = {
+      ...CLEAN,
+      days: { ...CLEAN.days, '2015-03-14': { tests: { ovulation: 'positive', pregnancy: null } } },
+    };
+    const b = cycleBoundaries(tested, { origin: '2015-02-26', length: 28, horizonISO: '2016-12-31' });
+    const windows = cycleWindows(tested, { boundaries: b, fromISO: '2015-01-01', toISO: '2015-12-31' });
+    const detail = dayDetail(tested, '2015-03-14', {
+      todayISO: '2015-03-20', boundaries: b, periodLength: 5, windows,
+    });
+    expect(detail.isFertile).toBe(true);
+    expect(detail.phase).toBe('fertile');
   });
 });

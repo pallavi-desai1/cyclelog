@@ -1,6 +1,7 @@
 import { diffDays } from './dates.js';
 import { monthLabel } from './calendar.js';
 import { currentEpisode, lastPeriodStartOnOrBefore } from './episodes.js';
+import { cycleFor, phaseAt } from './phase.js';
 
 export function dayLabel(iso) {
   return `${Number(iso.slice(8, 10))} ${monthLabel(iso.slice(0, 7))}`;
@@ -39,12 +40,22 @@ function loggedItems(entry) {
 
 export function dayDetail(doc, dateISO, {
   todayISO, adaptedDate = null, upcomingDates = [], windows = [],
+  boundaries = null, periodLength = null, sigma = null,
 }) {
   const entry = (doc.days ?? {})[dateISO] ?? null;
   const span = spanCovering(doc, dateISO);
-  // The period that opened this cycle. For a future date this is still the
-  // last one logged, which is exactly what "day 23" means when she is waiting.
-  const cycleStart = lastPeriodStartOnOrBefore(doc, dateISO);
+  // The cycle that owns this day: logged, current, or a projection. `todayISO`
+  // is cycleFor's reference point, which is what separates a late day (still
+  // the current cycle) from a future one (its projection). Without boundaries
+  // there is no cycle to name, and the day falls back to the last logged period.
+  const cycle = boundaries === null ? null : cycleFor(boundaries, dateISO, todayISO);
+  const cycleStart = boundaries === null
+    ? lastPeriodStartOnOrBefore(doc, dateISO)
+    : (cycle === null ? null : cycle.start);
+  const cyclesAhead = cycle !== null && cycle.source === 'projected' ? cycle.index : 0;
+  // Uncertainty compounds linearly. A rounded zero is withheld: it would claim
+  // a precision the model has not earned.
+  const rounded = Number.isFinite(sigma) && sigma > 0 ? Math.round(cyclesAhead * sigma) : 0;
   const episode = currentEpisode(doc, dateISO);
   const window = windows.find(w => w.from <= dateISO && dateISO <= w.to) ?? null;
 
@@ -56,6 +67,12 @@ export function dayDetail(doc, dateISO, {
 
     cycleStart,
     cycleDay: cycleStart === null ? null : diffDays(cycleStart, dateISO) + 1,
+    cycleSource: cycle === null ? null : cycle.source,
+    cyclesAhead,
+    uncertaintyDays: rounded > 0 ? rounded : null,
+    phase: phaseAt(doc, dateISO, {
+      boundaries: boundaries ?? [], periodLength, asOfISO: todayISO, windows,
+    }),
 
     isPeriod: span !== null,
     periodDay: span === null ? null : diffDays(span.start, dateISO) + 1,
