@@ -12,6 +12,18 @@ const app = () => readFileSync(join(root, 'src/ui/app.js'), 'utf8');
 const html = () => readFileSync(join(root, 'index.html'), 'utf8');
 const sw = () => readFileSync(join(root, 'sw.js'), 'utf8');
 
+// Slices the drawn-horizon block (DRAWN_CYCLES, windowsForPanel, windowsFor)
+// out of app.js and runs it against the real modules.
+async function loadWindowFns() {
+  const { cycleWindows, cycleBoundaries } = await import('../src/phase.js');
+  const { addDays } = await import('../src/dates.js');
+  const text = app();
+  const start = text.indexOf('const DRAWN_CYCLES');
+  const end = text.indexOf('\n}\n', text.indexOf('function windowsFor(')) + 2;
+  return new Function('cycleBoundaries', 'cycleWindows', 'addDays',
+    `${text.slice(start, end)}\nreturn { windowsFor, windowsForPanel, DRAWN_CYCLES };`)(cycleBoundaries, cycleWindows, addDays);
+}
+
 // Extracts the balanced-brace body of `function name(...) { ... }` from the
 // given source text, so error-handling assertions check inside the actual
 // function rather than matching a `catch` anywhere in the file.
@@ -513,17 +525,16 @@ describe('phases and ovulation across every month', () => {
     expect(upcomingDatesFor(plain, '2015-04')).toContain('2015-04-23');
   });
 
-  // Present-now assertion: Tasks 6 and 9 must DELETE THIS TEST together with the
-  // temporary projected-cycle filters it guards. Without it the filters could
+  // Present-now assertion: Task 9 must DELETE THIS TEST together with the
+  // temporary projected-cycle filter it guards. Without it the filter could
   // survive and leave projected windows invisible with every test green.
-  it('TODO(Task 6/9): the temporary projected-window filters are still in place', () => {
-    expect(readFileSync(join(root, 'src/ui/app.js'), 'utf8')).toContain('TODO(Task 6)');
+  it('TODO(Task 9): the temporary projected-window filter in summary.js is still in place', () => {
     expect(readFileSync(join(root, 'src/summary.js'), 'utf8')).toContain('TODO(Task 9)');
   });
 
   it('builds the windows through the one shared builder', () => {
-    const body = functionBody(app(), 'windowsFor');
-    expect(body, 'windowsFor').not.toBeNull();
+    const body = functionBody(app(), 'windowsForPanel');
+    expect(body, 'windowsForPanel').not.toBeNull();
     expect(body).toMatch(/cycleBoundaries\(/);
     expect(body).toMatch(/cycleWindows\(/);
     // Pinned in cycleBoundaries, once: never re-derived here.
@@ -538,11 +549,7 @@ describe('phases and ovulation across every month', () => {
     const { projectDocument } = await import('../src/sync/scope.js');
     const { buildSummary } = await import('../src/summary.js');
     const { monthGrid } = await import('../src/calendar.js');
-    const text = app();
-    const start = text.indexOf('function windowsFor(');
-    const end = text.indexOf('\n}\n', start) + 2;
-    const windowsFor = new Function('cycleBoundaries', 'cycleWindows', 'addDays',
-      `${text.slice(start, end)}\nreturn windowsFor;`)(cycleBoundaries, cycleWindows, addDays);
+    const { windowsFor } = await loadWindowFns();
 
     const hers = {
       version: 1, days: {}, gaps: [],
@@ -569,8 +576,11 @@ describe('phases and ovulation across every month', () => {
     };
 
     // Current cycle 07-16 + 28 = 08-13, descent 07-30, window 07-26 to 07-31.
+    // Projection 1 starts 08-13, next 09-10, descent 08-27, window 08-23 to 08-28:
+    // the August grid (07-22..09-15) now draws it too, as the first drawn projection.
     expect(fertileDates(his, '2015-08')).toEqual(
-      ['2015-07-26', '2015-07-27', '2015-07-28', '2015-07-29', '2015-07-30', '2015-07-31']);
+      ['2015-07-26', '2015-07-27', '2015-07-28', '2015-07-29', '2015-07-30', '2015-07-31',
+        '2015-08-23', '2015-08-24', '2015-08-25', '2015-08-26', '2015-08-27', '2015-08-28']);
     expect(fertileDates(his, '2015-08')).toEqual(fertileDates(hers, '2015-08'));
     // May: descents 05-07 and 06-04 both fall inside the suppressing episode.
     expect(fertileDates(his, '2015-05')).toEqual([]);
@@ -580,11 +590,7 @@ describe('phases and ovulation across every month', () => {
   it('actually builds windows from the doc, and returns none when she has no anchor', async () => {
     const { cycleWindows, cycleBoundaries } = await import('../src/phase.js');
     const { addDays } = await import('../src/dates.js');
-    const text = app();
-    const start = text.indexOf('function windowsFor(');
-    const end = text.indexOf('\n}\n', start) + 2;
-    const windowsFor = new Function('cycleBoundaries', 'cycleWindows', 'addDays',
-      `${text.slice(start, end)}\nreturn windowsFor;`)(cycleBoundaries, cycleWindows, addDays);
+    const { windowsFor } = await loadWindowFns();
     const doc = { spans: [
       { start: '2016-01-01', end: '2016-01-05', source: 'test' },
       { start: '2016-01-29', end: '2016-02-02', source: 'test' },
@@ -600,6 +606,64 @@ describe('phases and ovulation across every month', () => {
     const none = { adapted: { anchor: null, length: null, date: null } };
     expect(windowsFor(doc, none, '2016-02').map(w => w.descent)).not.toContain('2016-02-12');
     expect(windowsFor(doc, none, '2016-01').map(w => w.descent)).toEqual(['2016-01-15']);
+  });
+
+  it('draws windows for three projected cycles and no further', async () => {
+    const { windowsFor } = await loadWindowFns();
+    const doc = { spans: [{ start: '2015-02-26' }] };
+    const summary = { adapted: { available: true, anchor: '2015-02-26', length: 28, date: '2015-03-26', fromTest: false } };
+    const drawn = month => windowsFor(doc, summary, month).map(w => w.index);
+    // The March grid is built over 2015-02-19 .. 2015-04-15, so it carries both
+    // the current cycle's window (03-08..03-13) and projection 1's (04-05..04-10).
+    expect(drawn('2015-03')).toEqual([0, 1]);
+    expect(drawn('2015-06')).toEqual([3]);
+    expect(drawn('2015-07')).toEqual([]);
+  });
+
+  it('names a fertile day past the drawn horizon, so the caveat still fires', async () => {
+    const { windowsFor, windowsForPanel } = await loadWindowFns();
+    const doc = { spans: [{ start: '2015-02-26' }] };
+    const summary = { adapted: { available: true, anchor: '2015-02-26', length: 28, date: '2015-03-26', fromTest: false } };
+    // The September grid runs 2015-08-22 .. 2015-10-16 and holds two windows:
+    // projection 6 (08-23..08-28) and projection 7 (09-20..09-25). Both are named
+    // for the panel; neither is drawn.
+    const far = windowsForPanel(doc, summary, '2015-09');
+    expect(far.map(w => w.index)).toEqual([6, 7]);
+    expect(windowsFor(doc, summary, '2015-09')).toEqual([]);
+  });
+
+  it('the calendar draws the horizon-filtered list but the panel helper is never filtered', async () => {
+    const { windowsFor, windowsForPanel, DRAWN_CYCLES } = await loadWindowFns();
+    expect(DRAWN_CYCLES).toBe(3);
+    const doc = { spans: [{ start: '2015-02-26' }] };
+    const summary = { adapted: { available: true, anchor: '2015-02-26', length: 28, date: '2015-03-26', fromTest: false } };
+    // Every window the panel is given carries the same rows the calendar would
+    // draw, plus the ones beyond it: the filtered list is a subset, never the source.
+    const panel = windowsForPanel(doc, summary, '2015-06');
+    expect(panel.map(w => w.index)).toEqual([3, 4]);
+    expect(windowsFor(doc, summary, '2015-06').map(w => w.index)).toEqual([3]);
+    // The filter must not live in the panel helper's body.
+    expect(functionBody(app(), 'windowsForPanel')).not.toMatch(/DRAWN_CYCLES|\.filter\(/);
+  });
+
+  it('runs the projections from a test-moved date while the current cycle keeps its provenance', async () => {
+    const { windowsForPanel } = await loadWindowFns();
+    // A positive test on 03-05 sits outside the arithmetic window (03-08..03-13)
+    // and moves the next period to 03-05 + 14 = 03-19.
+    const doc = { spans: [{ start: '2015-02-26' }], days: { '2015-03-05': { tests: { ovulation: 'positive' } } }, birthControl: [] };
+    const summary = { adapted: { available: true, anchor: '2015-02-26', length: 28, date: '2015-03-19', fromTest: true } };
+    const ws = windowsForPanel(doc, summary, '2015-03');
+    const current = ws.find(w => w.index === 0);
+    const first = ws.find(w => w.index === 1);
+    // The current cycle is untouched: still the anchor's, still flagged fromTest.
+    expect(current.cycleStart).toBe('2015-02-26');
+    expect(current.fromTest).toBe(true);
+    expect(current.testedOn).toBe('2015-03-05');
+    // Projection 1 starts at the moved date, not 28 days past the anchor (03-26).
+    expect(first.cycleStart).toBe('2015-03-19');
+    // Its next start is one length later (04-16): descent 04-02, window 03-29..04-03.
+    expect(first.descent).toBe('2015-04-02');
+    expect(first.from).toBe('2015-03-29');
   });
 
   it('never hands the viewer an always-empty marks expression', () => {

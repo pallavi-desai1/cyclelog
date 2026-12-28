@@ -645,21 +645,41 @@ function upcomingDatesFor(summary, month) {
   ).filter(date => date > next);
 }
 
-// The fertile windows overlapping this month's grid. The next-start rule
-// (the current cycle's is PINNED) lives in cycleBoundaries and nowhere else.
-// TODO(Task 6): drop the projected filter below once the calendar draws them.
-function windowsFor(doc, summary, month) {
+// How many projected cycles get a coloured mark on the grid. Three, because the
+// positional uncertainty of projection n grows as n x sigma: by the third a
+// sigma of around 2 days puts the window's position within roughly +/-6 days,
+// wider than the six-day window itself. Past that, a precise block on a grid
+// asserts a precision the model does not have. The panel can hedge in words;
+// a coloured cell cannot. This bounds what is DRAWN, never what is NAMED.
+const DRAWN_CYCLES = 3;
+
+// Every fertile window overlapping this month's grid, however far out. This is
+// what the day panel is given: detail.isFertile is what fires the contraceptive
+// caveat, so a panel served the horizon-filtered list would call a day "fertile
+// window, predicted" with no caveat beside it. Never filter this.
+// The next-start rule (the current cycle's is PINNED) lives in cycleBoundaries
+// and nowhere else. The origin is ALWAYS the logged anchor: a moved date is not
+// a logged span start, and cycleBoundaries would then return logged pairs only.
+// A test-moved date re-bases the projections via firstNext; the test override
+// itself is applied once, inside cycleWindows.
+function windowsForPanel(doc, summary, month) {
   const toISO = addDays(`${month}-01`, 45);
   const boundaries = cycleBoundaries(doc, {
     origin: summary.adapted.anchor,
     length: summary.adapted.length,
     horizonISO: toISO,
+    firstNext: summary.adapted.fromTest ? summary.adapted.date : null,
   });
   return cycleWindows(doc, {
-    boundaries: boundaries.filter(b => b.source !== 'projected'),
+    boundaries,
     fromISO: addDays(`${month}-01`, -10),
     toISO,
   });
+}
+
+// The windows the calendar COLOURS: the panel's list cut at DRAWN_CYCLES.
+function windowsFor(doc, summary, month) {
+  return windowsForPanel(doc, summary, month).filter(w => w.index <= DRAWN_CYCLES);
 }
 
 function drawCalendar() {
