@@ -345,8 +345,13 @@ describe('the months worth offering', () => {
     expect(monthRange(history, '2016-06-10').first).toBe('2015-01');
   });
 
-  it('runs to a little past today, so the next prediction is reachable', () => {
-    expect(monthRange(history, '2016-06-10').last).toBe('2016-08');
+  it('runs a year past today, so upcoming phases are reachable', () => {
+    // 2016-06 plus twelve months.
+    expect(monthRange(history, '2016-06-10').last).toBe('2017-06');
+  });
+
+  it('offers a year of months ahead', () => {
+    expect(monthRange({ spans: [{ start: '2015-02-26' }] }, '2015-03-12').last).toBe('2016-03');
   });
 
   it('includes today even when it precedes everything recorded', () => {
@@ -357,7 +362,8 @@ describe('the months worth offering', () => {
   it('covers a document with nothing in it at all', () => {
     const range = monthRange(doc(), '2015-06-10');
     expect(range.first).toBe('2015-06');
-    expect(range.last).toBe('2015-08');
+    // 2015-06 plus twelve months.
+    expect(range.last).toBe('2016-06');
   });
 
   it('lists every year in the range, inclusive', () => {

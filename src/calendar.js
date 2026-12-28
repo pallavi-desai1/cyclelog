@@ -12,10 +12,10 @@ export const MONTH_NAMES = [
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
 
-// How far past today the picker reaches: enough to hold the next predicted
-// period and the one projected after it, which are the only months ahead
-// worth looking at.
-const MONTHS_AHEAD = 2;
+// How far past today the picker reaches: a year, so she can plan around the
+// phases of upcoming months. It stops at twelve on purpose: the app projects
+// from her recent cycles, and makes no claim about anything further out.
+const MONTHS_AHEAD = 12;
 
 export function monthOf(iso) {
   return iso.slice(0, 7);
