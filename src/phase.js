@@ -19,22 +19,41 @@ export const MAX_PROJECTED_CYCLES = HORIZON_MONTHS * 31;
 // Every cycle as { start, nextStart, source, index }: logged pairs, then the
 // current cycle, then projections out to `horizonISO` (a parameter: no clock).
 // `source` is 'logged' | 'current' | 'projected'; `index` numbers projections
-// from 1 and is 0 otherwise. The current cycle and projections exist only when
-// `origin` is a logged span start and `length` is finite and positive.
+// from 1 and is 0 otherwise.
+//
+// Contract: `origin` must be the LATEST logged span start (callers pass the
+// anchor). Any other origin would overlap logged pairs and project from a
+// stale base, so the current cycle and projections are then omitted, as they
+// are when `length` is not finite and positive or `horizonISO` is not a
+// non-empty string. Only logged pairs come back.
 //
 // Offsets are `origin + round(length * n)`: multiply first, round once. Never
 // step a pre-rounded length, which drifts; projectedDates in src/calendar.js
 // carries the same warning.
-export function cycleBoundaries(doc, { origin, length, horizonISO }) {
+//
+// `firstNext` (optional) is where the first projected cycle starts when a
+// positive ovulation test moved the next period. It re-bases the PROJECTIONS
+// only: projection n starts at firstNext + round(length * (n - 1)), still one
+// rounding per offset. The current cycle's nextStart stays the ARITHMETIC
+// origin + round(length) on purpose: the test override is applied exactly once,
+// in cycleWindows (see the comment on nextStartForDoc). Handing the current
+// cycle an already-moved date would make cycleWindows find the test inside the
+// window it just created and report fromTest: false. Do not "unify" the two.
+// A firstNext that is not a non-empty string is ignored.
+export function cycleBoundaries(doc, { origin, length, horizonISO, firstNext = null }) {
   const starts = (doc?.spans ?? []).map(s => s.start).sort();
   const out = [];
   for (let i = 0; i + 1 < starts.length; i++) {
     out.push({ start: starts[i], nextStart: starts[i + 1], source: 'logged', index: 0 });
   }
-  if (!origin || !starts.includes(origin)) return out;
+  if (!origin || origin !== starts[starts.length - 1]) return out;
   if (!Number.isFinite(length) || !(length > 0)) return out;
-  const at = n => addDays(origin, Math.round(length * n));
-  out.push({ start: origin, nextStart: at(1), source: 'current', index: 0 });
+  if (typeof horizonISO !== 'string' || horizonISO === '') return out;
+  const moved = typeof firstNext === 'string' && firstNext !== '';
+  const at = n => (moved
+    ? addDays(firstNext, Math.round(length * (n - 1)))
+    : addDays(origin, Math.round(length * n)));
+  out.push({ start: origin, nextStart: addDays(origin, Math.round(length)), source: 'current', index: 0 });
   for (let n = 1; n <= MAX_PROJECTED_CYCLES; n++) {
     const start = at(n);
     if (start > horizonISO) break;

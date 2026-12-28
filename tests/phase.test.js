@@ -7,7 +7,7 @@ import { firstProjection } from '../src/predict.js';
 import {
   LUTEAL_DAYS, WINDOW_DAYS, DESCENT_POSITION,
   descentFor, windowFor, firstPositiveTest, applyTestOverride, cycleWindows, phaseAt, movedNextStart, nextStartForDoc,
-  cycleBoundaries, HORIZON_MONTHS,
+  cycleBoundaries, HORIZON_MONTHS, MAX_PROJECTED_CYCLES,
 } from '../src/phase.js';
 
 const diffInclusive = (a, b) => diffDays(a, b) + 1;
@@ -462,6 +462,54 @@ describe('cycleBoundaries', () => {
   it('yields no current or projected cycle when the origin is not a logged span start', () => {
     const b = cycleBoundaries(doc, { ...opts, origin: '2015-02-27' });
     expect(b.every(x => x.source === 'logged')).toBe(true);
+  });
+
+  it('yields logged pairs only when the origin is an earlier span start', () => {
+    const b = cycleBoundaries(doc, { ...opts, origin: '2015-01-29' });
+    expect(b.every(x => x.source === 'logged')).toBe(true);
+    expect(b).toHaveLength(2);
+  });
+
+  it('yields logged pairs only without a usable horizon', () => {
+    for (const horizonISO of [undefined, '', null]) {
+      const b = cycleBoundaries(doc, { ...opts, horizonISO });
+      expect(b.every(x => x.source === 'logged')).toBe(true);
+    }
+  });
+
+  it('is bounded by MAX_PROJECTED_CYCLES when the length is tiny', () => {
+    const b = cycleBoundaries(doc, { origin: '2015-02-26', length: 0.4, horizonISO: '2017-02-26' });
+    expect(b.filter(x => x.source === 'projected')).toHaveLength(MAX_PROJECTED_CYCLES);
+  });
+
+  describe('firstNext', () => {
+    // arithmetic next start is 2015-03-26; a test moved it a week later
+    const moved = { ...opts, firstNext: '2015-04-02' };
+
+    it('leaves the current cycle on the arithmetic next start', () => {
+      expect(cycleBoundaries(doc, moved).find(x => x.source === 'current'))
+        .toMatchObject({ start: '2015-02-26', nextStart: '2015-03-26' });
+    });
+
+    it('starts projections at firstNext, then steps by the length', () => {
+      const p = cycleBoundaries(doc, moved).filter(x => x.source === 'projected');
+      expect(p[0]).toMatchObject({ start: '2015-04-02', nextStart: '2015-04-30', index: 1 });
+      expect(p[1]).toMatchObject({ start: '2015-04-30', index: 2 });
+    });
+
+    it('multiplies before rounding from firstNext', () => {
+      const b = cycleBoundaries(doc, { ...opts, length: 28.5, firstNext: '2015-04-02' });
+      const p = b.filter(x => x.source === 'projected');
+      // +round(28.5)=29, +round(57)=57 (not 58)
+      expect(p.slice(0, 3).map(x => x.start)).toEqual(['2015-04-02', '2015-05-01', '2015-05-29']);
+    });
+
+    it('ignores an unusable firstNext', () => {
+      const base = cycleBoundaries(doc, opts);
+      for (const firstNext of ['', null, undefined, 5]) {
+        expect(cycleBoundaries(doc, { ...opts, firstNext })).toEqual(base);
+      }
+    });
   });
 
   it('returns nothing for a document with no spans', () => {
