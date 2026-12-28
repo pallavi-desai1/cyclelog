@@ -1,6 +1,6 @@
 import { diffDays } from './dates.js';
 import { monthLabel } from './calendar.js';
-import { currentEpisode, lastPeriodStartOnOrBefore } from './episodes.js';
+import { currentEpisode } from './episodes.js';
 import { cycleFor, phaseAt } from './phase.js';
 
 export function dayLabel(iso) {
@@ -38,20 +38,26 @@ function loggedItems(entry) {
   return items;
 }
 
+// `boundaries` (cycleBoundaries output) is required in substance: it is the
+// only thing that says which cycle a day belongs to. Absent or empty, the
+// detail reports no cycle position (cycleStart, cycleDay, cycleSource null;
+// phase 'unknown'; cyclesAhead 0; uncertaintyDays null) rather than an
+// old-style count from the last logged period, which would read "day 44" for a
+// projected day with nothing to show it was wrong. It never throws: a blank
+// field beats a blank screen. `todayISO` is also the reference date that tells
+// a late day from a future one.
 export function dayDetail(doc, dateISO, {
   todayISO, adaptedDate = null, upcomingDates = [], windows = [],
-  boundaries = null, periodLength = null, sigma = null,
+  boundaries = [], periodLength = null, sigma = null,
 }) {
   const entry = (doc.days ?? {})[dateISO] ?? null;
   const span = spanCovering(doc, dateISO);
   // The cycle that owns this day: logged, current, or a projection. `todayISO`
   // is cycleFor's reference point, which is what separates a late day (still
-  // the current cycle) from a future one (its projection). Without boundaries
-  // there is no cycle to name, and the day falls back to the last logged period.
-  const cycle = boundaries === null ? null : cycleFor(boundaries, dateISO, todayISO);
-  const cycleStart = boundaries === null
-    ? lastPeriodStartOnOrBefore(doc, dateISO)
-    : (cycle === null ? null : cycle.start);
+  // the current cycle) from a future one (its projection).
+  const known = Array.isArray(boundaries) ? boundaries : [];
+  const cycle = cycleFor(known, dateISO, todayISO);
+  const cycleStart = cycle === null ? null : cycle.start;
   const cyclesAhead = cycle !== null && cycle.source === 'projected' ? cycle.index : 0;
   // Uncertainty compounds linearly. A rounded zero is withheld: it would claim
   // a precision the model has not earned.
@@ -71,7 +77,7 @@ export function dayDetail(doc, dateISO, {
     cyclesAhead,
     uncertaintyDays: rounded > 0 ? rounded : null,
     phase: phaseAt(doc, dateISO, {
-      boundaries: boundaries ?? [], periodLength, asOfISO: todayISO, windows,
+      boundaries: known, periodLength, asOfISO: todayISO, windows,
     }),
 
     isPeriod: span !== null,

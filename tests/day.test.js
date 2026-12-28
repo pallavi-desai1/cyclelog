@@ -31,8 +31,10 @@ const HISTORY = doc({
   ],
 });
 
+const HISTORY_BOUNDARIES = cycleBoundaries(HISTORY, { origin: '2015-02-26', length: 28, horizonISO: '2016-12-31' });
+
 const on = (date, options = {}) => dayDetail(HISTORY, date, {
-  todayISO: '2015-03-10', ...options,
+  todayISO: '2015-03-10', boundaries: HISTORY_BOUNDARIES, ...options,
 });
 
 describe('dayLabel', () => {
@@ -254,13 +256,17 @@ describe('the phase of the day', () => {
     expect(probe('2015-03-01')).toMatchObject({ phase: 'period', cycleSource: 'current', cyclesAhead: 0 });
   });
 
-  it('counts the cycle day within the day own cycle, not from the last logged period', () => {
+  it("counts the cycle day within the day's own cycle, not from the last logged period", () => {
     // 2015-04-10 is day 16 of projected cycle 1 (starts 2015-03-26), not day 44
     // counted from the anchor.
     expect(probe('2015-04-10').cycleDay).toBe(16);
   });
 
-  it('counts a logged cycle from its own start too', () => {
+  it('regression guard: a logged day counts from its cycle start', () => {
+    // For a logged day the owning cycle and lastPeriodStartOnOrBefore agree, so
+    // this cannot catch a revert to the old source; it catches a mistake such
+    // as measuring from nextStart. The projected-day test above is the one
+    // that separates the two definitions.
     // 01-20 sits in the logged cycle 01-01 -> 01-29.
     expect(probe('2015-01-20')).toMatchObject({ cycleStart: '2015-01-01', cycleDay: 20, cycleSource: 'logged' });
   });
@@ -281,6 +287,16 @@ describe('the phase of the day', () => {
     expect(probe('2015-04-10', { sigma: 0.4 }).uncertaintyDays).toBeNull();
     // Logged and current cycles are not ahead of anything.
     expect(probe('2015-03-10', { sigma: 2 }).uncertaintyDays).toBeNull();
+  });
+
+  it('reports no cycle position at all without boundaries', () => {
+    const detail = dayDetail(CLEAN, '2015-04-10', { todayISO: '2015-03-10', sigma: 2 });
+    expect(detail).toMatchObject({
+      cycleStart: null, cycleDay: null, cycleSource: null,
+      phase: 'unknown', cyclesAhead: 0, uncertaintyDays: null,
+    });
+    expect(dayDetail(CLEAN, '2015-04-10', { todayISO: '2015-03-10', boundaries: [] }))
+      .toMatchObject({ cycleStart: null, cycleDay: null, cycleSource: null, phase: 'unknown' });
   });
 
   it('resolves a late day by the reference date it is given', () => {
