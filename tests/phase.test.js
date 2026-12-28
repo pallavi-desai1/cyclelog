@@ -7,7 +7,7 @@ import { firstProjection } from '../src/predict.js';
 import {
   LUTEAL_DAYS, WINDOW_DAYS, DESCENT_POSITION,
   descentFor, windowFor, firstPositiveTest, applyTestOverride, cycleWindows, phaseAt, movedNextStart, nextStartForDoc,
-  cycleBoundaries, HORIZON_MONTHS, MAX_PROJECTED_CYCLES,
+  cycleBoundaries, HORIZON_MONTHS, MAX_PROJECTED_CYCLES, cycleFor,
 } from '../src/phase.js';
 
 const diffInclusive = (a, b) => diffDays(a, b) + 1;
@@ -290,7 +290,12 @@ describe('cycleWindows and a late period', () => {
 
 describe('phaseAt', () => {
   const doc = { spans: [{ start: '2015-03-01', end: '2015-03-05' }, { start: '2015-03-29' }] };
-  const windows = [{ from: '2015-03-11', descent: '2015-03-15', to: '2015-03-16', cycleStart: '2015-03-01', fromTest: false }];
+  // Cycle 03-01 runs to the logged 03-29 (descent 03-15, window 03-11..03-16);
+  // the current cycle 03-29 + 28 days gives descent 04-12, window 04-08..04-13.
+  const windows = {
+    boundaries: cycleBoundaries(doc, { origin: '2015-03-29', length: 28, horizonISO: '2015-12-31' }),
+    periodLength: 5,
+  };
 
   it('names a logged bleeding day', () => {
     expect(phaseAt(doc, '2015-03-03', windows)).toBe('period');
@@ -311,19 +316,16 @@ describe('phaseAt', () => {
     expect(phaseAt(doc, '2015-03-31', windows)).not.toBe('period');
   });
   it('matches the window of the cycle containing the date, not stored order', () => {
-    const two = [
-      ...windows,
-      { from: '2015-04-08', descent: '2015-04-12', to: '2015-04-13', cycleStart: '2015-03-29', fromTest: false },
-    ];
+    const two = windows;
     expect(phaseAt(doc, '2015-04-05', two)).toBe('follicular');
     expect(phaseAt(doc, '2015-04-10', two)).toBe('fertile');
     expect(phaseAt(doc, '2015-04-20', two)).toBe('luteal');
   });
   it('is unknown with no cycle to count from', () => {
-    expect(phaseAt({}, '2015-03-20', [])).toBe('unknown');
+    expect(phaseAt({}, '2015-03-20', { boundaries: [], periodLength: 5 })).toBe('unknown');
   });
   it('is unknown when the cycle has no window, as under a suppressing method', () => {
-    expect(phaseAt(doc, '2015-03-20', [])).toBe('unknown');
+    expect(phaseAt(doc, '2015-03-20', { boundaries: [], periodLength: 5 })).toBe('unknown');
   });
   it('keeps the fertile mark on a bleeding day in a short cycle, and still names the day period', () => {
     // A 21-day cycle: descent is day 8, so the window opens on day 4 — inside
@@ -333,8 +335,12 @@ describe('phaseAt', () => {
     const w = cycleWindows(short, {
       nextStartFor: () => '2015-03-22', fromISO: '2015-03-01', toISO: '2015-03-31',
     });
+    const input = {
+      boundaries: cycleBoundaries(short, { origin: '2015-03-22', length: 28, horizonISO: '2015-12-31' }),
+      periodLength: 5,
+    };
     expect(w[0]).toMatchObject({ from: '2015-03-04', descent: '2015-03-08', to: '2015-03-09' });
-    expect(phaseAt(short, '2015-03-04', w)).toBe('period');
+    expect(phaseAt(short, '2015-03-04', input)).toBe('period');
   });
 });
 
@@ -529,5 +535,141 @@ describe('cycleBoundaries', () => {
 
   it('pins the horizon at twenty-four months', () => {
     expect(HORIZON_MONTHS).toBe(24);
+  });
+});
+
+describe('cycleFor', () => {
+  const doc = { spans: [{ start: '2015-01-01' }, { start: '2015-01-29' }, { start: '2015-02-26' }] };
+  const b = cycleBoundaries(doc, { origin: '2015-02-26', length: 28, horizonISO: '2015-12-31' });
+
+  it('finds the logged cycle containing a past date', () => {
+    expect(cycleFor(b, '2015-01-15')).toMatchObject({ start: '2015-01-01', source: 'logged' });
+  });
+  it('finds the projected cycle containing a future date', () => {
+    // As of 03-26, 04-10 is genuinely future.
+    expect(cycleFor(b, '2015-04-10', '2015-03-26')).toMatchObject({ start: '2015-03-26', source: 'projected', index: 1 });
+  });
+  it('returns null before the first logged period', () => {
+    expect(cycleFor(b, '2014-12-01')).toBeNull();
+  });
+  it('keeps a late day in the current cycle rather than projected cycle 1', () => {
+    // Due 2015-03-26 and not logged. On 04-10 she is 15 days overdue; "day 44 of
+    // this cycle" is the useful statement, so the current cycle, anchored on an
+    // observation, outranks the projection that overlaps it.
+    const late = { spans: [{ start: '2015-02-26' }] };
+    const lb = cycleBoundaries(late, { origin: '2015-02-26', length: 28, horizonISO: '2015-12-31' });
+    // As of 04-10 the day has happened.
+    expect(cycleFor(lb, '2015-04-10', '2015-04-10')).toMatchObject({ start: '2015-02-26', source: 'current' });
+  });
+  it('keeps a not-yet-happened day inside the current cycle in the current cycle', () => {
+    // 03-10 is after asOf but before the current cycle's nextStart (03-26).
+    expect(cycleFor(b, '2015-03-10', '2015-03-01')).toMatchObject({ start: '2015-02-26', source: 'current' });
+  });
+  it('extends the current cycle indefinitely without a usable reference point', () => {
+    const lb = cycleBoundaries({ spans: [{ start: '2015-02-26' }] }, { origin: '2015-02-26', length: 28, horizonISO: '2015-12-31' });
+    expect(cycleFor(lb, '2015-04-10')).toMatchObject({ source: 'current' });
+    expect(cycleFor(lb, '2015-04-10', '')).toMatchObject({ source: 'current' });
+    expect(cycleFor(lb, '2015-04-10', null)).toMatchObject({ source: 'current' });
+  });
+});
+
+describe('phaseAt on boundaries', () => {
+  const doc = { spans: [{ start: '2015-01-01', end: '2015-01-05' }, { start: '2015-01-29', end: '2015-02-02' }, { start: '2015-02-26', end: '2015-03-02' }] };
+  const at = (iso, periodLength = 5) => phaseAt(doc, iso, {
+    boundaries: cycleBoundaries(doc, { origin: '2015-02-26', length: 28, horizonISO: '2016-12-31' }),
+    periodLength,
+    asOfISO: '2015-03-05',
+  });
+
+  it('no longer answers luteal for every future day', () => {
+    // The regression this feature exists to fix: before boundaries, any future
+    // date fell in the current cycle after its window and read 'luteal'.
+    expect(at('2016-06-01')).not.toBe('luteal');
+  });
+  it('names the phases of a projected cycle', () => {
+    // Projected cycle 1: 2015-03-26 .. 2015-04-23. Period 03-26..03-30 (5 days).
+    // Descent 04-23 - 14 = 04-09, window 04-05..04-10.
+    expect(at('2015-03-28')).toBe('period');
+    expect(at('2015-04-02')).toBe('follicular');
+    expect(at('2015-04-09')).toBe('fertile');
+    expect(at('2015-04-15')).toBe('luteal');
+  });
+  it('gives a projected cycle no period block when no length is known', () => {
+    expect(at('2015-03-28', null)).toBe('follicular');
+    expect(at('2015-03-26', null)).toBe('follicular');
+  });
+  it('lets a logged bleeding day outrank the arithmetic', () => {
+    expect(at('2015-03-01')).toBe('period');
+  });
+  it('names the window edges inclusively', () => {
+    expect(at('2015-04-05')).toBe('fertile');
+    expect(at('2015-04-10')).toBe('fertile');
+    expect(at('2015-04-04')).toBe('follicular');
+    expect(at('2015-04-11')).toBe('luteal');
+  });
+  it('is unknown past the horizon', () => {
+    // Past the 2016-12-31 horizon, yet inside the fixture date range.
+    expect(at('2017-12-01')).toBe('unknown');
+  });
+});
+
+describe('suppression silences the phase name', () => {
+  const spans = [{ start: '2015-02-26', end: '2015-03-02' }];
+  const input = d => ({
+    boundaries: cycleBoundaries(d, { origin: '2015-02-26', length: 28, horizonISO: '2016-12-31' }),
+    periodLength: 5,
+    asOfISO: '2015-03-05',
+  });
+  const at = (bc, iso) => {
+    const d = { spans, birthControl: bc };
+    return phaseAt(d, iso, input(d));
+  };
+  const open = effect => [{ method: 'implant', startedOn: '2015-03-10', endedOn: null, expectedEffect: effect }];
+
+  it('names nothing in a projected cycle under an open suppressing method', () => {
+    expect(at(open('suppress'), '2015-04-09')).toBe('unknown');
+  });
+  it('names nothing under a regulating method either', () => {
+    expect(at(open('regulate'), '2015-04-09')).toBe('unknown');
+  });
+  it('still names phases under a method with no hormonal effect', () => {
+    expect(at(open('none'), '2015-04-09')).toBe('fertile');
+  });
+  it('silences on an unrecognised or missing effect, as cycleWindows does', () => {
+    expect(at(open('mystery'), '2015-04-09')).toBe('unknown');
+    expect(at([{ method: 'x', startedOn: '2015-03-10', endedOn: null }], '2015-04-09')).toBe('unknown');
+  });
+  it('silences on the partner copy, where the method name is stripped', () => {
+    // EPISODE_FIELDS.dates omits `method`, so his episodes carry only dates and
+    // expectedEffect. Suppression must fire off the effect alone.
+    const d = { spans, birthControl: [{ startedOn: '2015-03-10', endedOn: null, expectedEffect: 'suppress' }] };
+    expect(phaseAt(d, '2015-04-09', input(d))).toBe('unknown');
+  });
+  it('still names a logged bleeding day inside an open suppressing episode', () => {
+    // Bleeding she recorded is an observation; suppression silences only what
+    // the arithmetic would otherwise assert.
+    expect(at(open('suppress'), '2015-03-01')).toBe('period');
+  });
+});
+
+describe('phaseAt with computed windows', () => {
+  // Cycle 03-01 + 28: arithmetic descent 03-15, window 03-11..03-16. A positive
+  // test moved the window to 03-17..03-22 (as cycleWindows would report).
+  const doc = { spans: [{ start: '2015-03-01', end: '2015-03-05' }] };
+  const base = {
+    boundaries: cycleBoundaries(doc, { origin: '2015-03-01', length: 28, horizonISO: '2015-12-31' }),
+    periodLength: 5,
+    asOfISO: '2015-03-01',
+  };
+  const moved = [{ from: '2015-03-17', descent: '2015-03-20', to: '2015-03-22', cycleStart: '2015-03-01', fromTest: true }];
+
+  it('uses the override-applied window for the resolved cycle', () => {
+    expect(phaseAt(doc, '2015-03-20', { ...base, windows: moved })).toBe('fertile');
+    expect(phaseAt(doc, '2015-03-12', { ...base, windows: moved })).toBe('follicular');
+  });
+  it('falls back to the arithmetic window when none is passed', () => {
+    expect(phaseAt(doc, '2015-03-12', base)).toBe('fertile');
+    expect(phaseAt(doc, '2015-03-12', { ...base, windows: [] })).toBe('fertile');
+    expect(phaseAt(doc, '2015-03-12', { ...base, windows: [{ ...moved[0], cycleStart: '2015-01-01' }] })).toBe('fertile');
   });
 });

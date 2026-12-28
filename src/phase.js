@@ -1,7 +1,6 @@
 // Fertile-window arithmetic. Pure: no DOM, no clock; every date is an argument.
 // Must never import predict.js (predict.js imports this module).
 import { addDays } from './dates.js';
-import { lastPeriodStartOnOrBefore } from './episodes.js';
 import { isNoMethod } from './cycles.js';
 
 // Luteal phase is the steadier half of the cycle, so ovulation is counted
@@ -223,18 +222,59 @@ export function nextStartForDoc(doc, { anchor, length }) {
   };
 }
 
-// Names the phase of `iso`. `windows` is the output of cycleWindows.
-// A logged bleeding day outranks the arithmetic: it is an observation. In a
-// short cycle the window can open while she is still bleeding; the day is then
-// named 'period' while cycleWindows still carries the fertile mark, so nothing
-// the arithmetic flags is hidden. An open span covers its start day only
-// (`end ?? start`, as everywhere else in the app).
-export function phaseAt(doc, iso, windows) {
+// The cycle of `boundaries` that contains `iso`, or null. `asOfISO` is the
+// caller's reference point (the module has no clock): days up to it have
+// happened. Resolution order is logged, then current, then projected, and the
+// order is load-bearing. The current cycle covers `iso` when iso < nextStart,
+// OR when iso <= asOfISO. The second half is the deliberate overlap: while a
+// period is late, its projected cycle 1 overlaps the current cycle, and a day
+// that has actually happened belongs to the cycle anchored on an observation
+// ("day 44 of this cycle"), never to a projection that would name it 'period'
+// while she is not bleeding. A date after asOfISO and past nextStart is
+// genuinely future and gets its projected cycle. With no usable asOfISO the
+// current cycle extends indefinitely: it names nothing it cannot support.
+// Do not collapse the overlap by picking the first match in list order.
+export function cycleFor(boundaries, iso, asOfISO = null) {
+  const asOf = typeof asOfISO === 'string' && asOfISO !== '' ? asOfISO : null;
+  const logged = boundaries.find(b => b.source === 'logged' && b.start <= iso && iso < b.nextStart);
+  if (logged) return logged;
+  const current = boundaries.find(b => b.source === 'current' && b.start <= iso
+    && (asOf === null || iso < b.nextStart || iso <= asOf));
+  if (current) return current;
+  return boundaries.find(b => b.source === 'projected' && b.start <= iso && iso < b.nextStart) ?? null;
+}
+
+// Names the phase of `iso` from `boundaries` (cycleBoundaries) and the
+// caller's `periodLength` (null when unknown). Optional `windows` is
+// cycleWindows output; `asOfISO` is cycleFor's reference point.
+// Order matters. A logged bleeding day is 'period' first: it is an
+// observation, and suppression silences only what arithmetic would assert.
+// Then suppression silences the name to 'unknown', then the boundary
+// resolution. In a short cycle the window can open while she is still
+// bleeding; the day is then named 'period' while cycleWindows still carries
+// the fertile mark, so nothing the arithmetic flags is hidden. An open span
+// covers its start day only (`end ?? start`, as everywhere else in the app).
+// Suppression reuses suppressed(), which reads expectedEffect alone: the
+// partner's copy has the method name stripped. It is judged at `iso` and at
+// the cycle's descent day (the day cycleWindows judges), so the name is
+// silent wherever either the day or its window would be.
+export function phaseAt(doc, iso, { boundaries, periodLength, asOfISO = null, windows = null }) {
   if ((doc?.spans ?? []).some(s => s.start <= iso && iso <= (s.end ?? s.start))) return 'period';
-  const cycleStart = lastPeriodStartOnOrBefore(doc ?? {}, iso);
-  if (cycleStart === null) return 'unknown';
-  const w = windows.find(x => x.cycleStart === cycleStart);
-  if (!w) return 'unknown';
+  const cycle = cycleFor(boundaries, iso, asOfISO);
+  if (cycle === null) return 'unknown';
+  const descent = descentFor(cycle.nextStart);
+  if (suppressed(doc, iso) || suppressed(doc, descent)) return 'unknown';
+  // A projected cycle has no logged bleeding, so its period block is the
+  // median length; with none known it has no block rather than a zero-day one.
+  if (cycle.source === 'projected' && Number.isFinite(periodLength)
+      && iso <= addDays(cycle.start, periodLength - 1)) return 'period';
+  // A window the caller computed for this cycle carries any ovulation-test
+  // override, so it is the one the calendar marks; use it. An absent window
+  // means "not in the range asked for", never "no fertile days": fall back to
+  // the arithmetic descent rather than turning a fertile day into another name.
+  const given = (windows ?? []).find(x => x.cycleStart === cycle.start);
+  const w = given ?? windowFor(descent, cycle.start);
+  if (w === null) return 'unknown';
   if (iso < w.from) return 'follicular';
   if (iso > w.to) return 'luteal';
   return 'fertile';
