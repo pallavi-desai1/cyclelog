@@ -11,6 +11,38 @@ export const WINDOW_DAYS = 6;
 // 1-based position of the descent day inside the window: window = descent-4 … descent+1.
 export const DESCENT_POSITION = 5;
 
+// How far ahead projections run, and a hard cap on how many are built, so a
+// pathological length (0.1 days rounds to a zero offset) cannot loop for ever.
+export const HORIZON_MONTHS = 24;
+export const MAX_PROJECTED_CYCLES = HORIZON_MONTHS * 31;
+
+// Every cycle as { start, nextStart, source, index }: logged pairs, then the
+// current cycle, then projections out to `horizonISO` (a parameter: no clock).
+// `source` is 'logged' | 'current' | 'projected'; `index` numbers projections
+// from 1 and is 0 otherwise. The current cycle and projections exist only when
+// `origin` is a logged span start and `length` is finite and positive.
+//
+// Offsets are `origin + round(length * n)`: multiply first, round once. Never
+// step a pre-rounded length, which drifts; projectedDates in src/calendar.js
+// carries the same warning.
+export function cycleBoundaries(doc, { origin, length, horizonISO }) {
+  const starts = (doc?.spans ?? []).map(s => s.start).sort();
+  const out = [];
+  for (let i = 0; i + 1 < starts.length; i++) {
+    out.push({ start: starts[i], nextStart: starts[i + 1], source: 'logged', index: 0 });
+  }
+  if (!origin || !starts.includes(origin)) return out;
+  if (!Number.isFinite(length) || !(length > 0)) return out;
+  const at = n => addDays(origin, Math.round(length * n));
+  out.push({ start: origin, nextStart: at(1), source: 'current', index: 0 });
+  for (let n = 1; n <= MAX_PROJECTED_CYCLES; n++) {
+    const start = at(n);
+    if (start > horizonISO) break;
+    out.push({ start, nextStart: at(n + 1), source: 'projected', index: n });
+  }
+  return out;
+}
+
 export function descentFor(nextStartISO) {
   return addDays(nextStartISO, -LUTEAL_DAYS);
 }

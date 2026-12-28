@@ -7,6 +7,7 @@ import { firstProjection } from '../src/predict.js';
 import {
   LUTEAL_DAYS, WINDOW_DAYS, DESCENT_POSITION,
   descentFor, windowFor, firstPositiveTest, applyTestOverride, cycleWindows, phaseAt, movedNextStart, nextStartForDoc,
+  cycleBoundaries, HORIZON_MONTHS,
 } from '../src/phase.js';
 
 const diffInclusive = (a, b) => diffDays(a, b) + 1;
@@ -420,5 +421,65 @@ describe('nextStartForDoc', () => {
     const withTest = { ...d, days: { '2015-03-16': { tests: { ovulation: 'positive' } } } };
     const f = nextStartForDoc(withTest, { anchor: '2015-02-26', length: 28 });
     expect(f('2015-02-26')).toBe('2015-03-26');
+  });
+});
+
+describe('cycleBoundaries', () => {
+  const doc = { spans: [{ start: '2015-01-01' }, { start: '2015-01-29' }, { start: '2015-02-26' }] };
+  const opts = { origin: '2015-02-26', length: 28, horizonISO: '2015-06-30' };
+
+  it('pairs logged spans, then the current cycle, then projections', () => {
+    const b = cycleBoundaries(doc, opts);
+    expect(b.filter(x => x.source === 'logged').map(x => [x.start, x.nextStart]))
+      .toEqual([['2015-01-01', '2015-01-29'], ['2015-01-29', '2015-02-26']]);
+    expect(b.find(x => x.source === 'current')).toMatchObject({ start: '2015-02-26', nextStart: '2015-03-26' });
+    expect(b.filter(x => x.source === 'projected').map(x => x.start))
+      .toEqual(['2015-03-26', '2015-04-23', '2015-05-21', '2015-06-18']);
+  });
+
+  it('numbers projections from one', () => {
+    const p = cycleBoundaries(doc, opts).filter(x => x.source === 'projected');
+    expect(p.map(x => x.index)).toEqual([1, 2, 3, 4]);
+  });
+
+  it('stops at the horizon', () => {
+    const b = cycleBoundaries(doc, { ...opts, horizonISO: '2015-04-01' });
+    expect(b.filter(x => x.source === 'projected').map(x => x.start)).toEqual(['2015-03-26']);
+  });
+
+  it('includes a projection starting exactly on the horizon', () => {
+    const b = cycleBoundaries(doc, { ...opts, horizonISO: '2015-04-23' });
+    expect(b.filter(x => x.source === 'projected').map(x => x.start)).toEqual(['2015-03-26', '2015-04-23']);
+  });
+
+  it('yields no current or projected cycle without a usable origin and length', () => {
+    for (const bad of [{ origin: null, length: 28 }, { origin: '2015-02-26', length: 0 }, { origin: '2015-02-26', length: NaN }]) {
+      const b = cycleBoundaries(doc, { ...bad, horizonISO: '2015-06-30' });
+      expect(b.every(x => x.source === 'logged')).toBe(true);
+    }
+  });
+
+  it('yields no current or projected cycle when the origin is not a logged span start', () => {
+    const b = cycleBoundaries(doc, { ...opts, origin: '2015-02-27' });
+    expect(b.every(x => x.source === 'logged')).toBe(true);
+  });
+
+  it('returns nothing for a document with no spans', () => {
+    expect(cycleBoundaries({}, opts)).toEqual([]);
+  });
+
+  it('does not drift when the length rounds to a half day', () => {
+    // 28.5 rounds up at every odd n and down at every even one. Multiplying first
+    // and rounding once keeps each start exact; stepping a rounded 29 would be
+    // 6 days adrift by the twelfth cycle.
+    const b = cycleBoundaries(doc, { origin: '2015-02-26', length: 28.5, horizonISO: '2016-03-01' });
+    const starts = b.filter(x => x.source === 'projected').map(x => x.start);
+    expect(starts[0]).toBe('2015-03-27');   // +round(28.5)  = 29
+    expect(starts[1]).toBe('2015-04-24');   // +round(57.0)  = 57
+    expect(starts[11]).toBe('2016-02-03');  // +round(342.0) = 342
+  });
+
+  it('pins the horizon at twenty-four months', () => {
+    expect(HORIZON_MONTHS).toBe(24);
   });
 });
