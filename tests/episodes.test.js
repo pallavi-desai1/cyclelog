@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   SIGMA_BY_EFFECT, sortedEpisodes, firstEpisode, currentEpisode,
   sigmaForEffect, usableCycles, baselineCycles, episodeCycles, naturalCycles,
+  naturalPeriodLengths,
 } from '../src/episodes.js';
 
 const cycle = (start, length, extra = {}) => ({
@@ -248,5 +249,31 @@ describe('naturalCycles', () => {
     const nat = naturalCycles(cs, d).map(c => c.start);
     expect(nat).toEqual(baselineCycles(cs, d).map(c => c.start));
     expect(nat).toContain('2015-05-20'); // nextStart === startedOn, kept by both
+  });
+});
+
+describe('naturalPeriodLengths', () => {
+  const bc = { birthControl: [
+    { method: 'implant', startedOn: '2015-06-01', endedOn: '2015-07-15', expectedEffect: 'suppress' },
+  ] };
+  const cycles = [
+    { start: '2015-04-20', nextStart: '2015-05-20', length: 30, periodLength: 5 },
+    { start: '2015-05-20', nextStart: '2015-06-18', length: 29, periodLength: 4 },  // straddles the implant
+    { start: '2015-07-20', nextStart: '2015-08-18', length: 29, periodLength: 6 },
+    { start: '2015-08-18', nextStart: '2015-09-16', length: 29, periodLength: null }, // open span
+  ];
+
+  it('takes only natural, completed periods', () => {
+    expect(naturalPeriodLengths(cycles, bc)).toEqual([5, 6]);
+  });
+
+  it('drops a cycle buildCycles flagged as overlapping a gap', () => {
+    // buildCycles sets excluded from the doc's gaps; this function reads the flag.
+    const flagged = cycles.map((c, i) => (i === 0 ? { ...c, excluded: true } : c));
+    expect(naturalPeriodLengths(flagged, bc)).toEqual([6]);
+  });
+
+  it('is empty when nothing qualifies', () => {
+    expect(naturalPeriodLengths([], {})).toEqual([]);
   });
 });

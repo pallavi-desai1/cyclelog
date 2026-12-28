@@ -82,6 +82,19 @@ export function naturalCycles(cycles, doc) {
   ));
 }
 
+// Period lengths from natural, completed cycles. Built on `naturalCycles` so the
+// whole-cycle hormonal rule is reused, not restated: the owner's implant-era
+// period length has the same contamination problem, and the same recency under
+// the one-year half-life, that Ruling 4 of the previous design was written for.
+// An open span is excluded because its `periodLength` is already null, not by a
+// new rule; a gap-overlapping cycle is dropped by `usableCycles` (inside `naturalCycles`)
+// via the `excluded` flag `buildCycles` sets, so it is not re-checked here.
+export function naturalPeriodLengths(cycles, doc) {
+  return naturalCycles(cycles, doc)
+    .filter(cycle => Number.isFinite(cycle.periodLength))
+    .map(cycle => cycle.periodLength);
+}
+
 // The last logged period start at or before `iso`. A period that begins on the
 // day a method starts began under the natural cycle, so the boundary is
 // inclusive. Shared so `predict` and `divergence` cannot drift apart about what

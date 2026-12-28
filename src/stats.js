@@ -1,3 +1,5 @@
+import { naturalPeriodLengths } from './episodes.js';
+
 const EMPTY = { n: 0, mean: null, median: null, min: null, max: null, sd: null };
 
 export function describeLengths(lengths) {
@@ -32,4 +34,10 @@ export function cycleStats(cycles) {
     last12: describeLengths(lengths.slice(-12)),
     excludedCount: cycles.filter(cycle => cycle.excluded).length,
   };
+}
+
+// Median logged period length over natural, completed periods. null means no
+// length is known, so a projected cycle gets no period block; never a default.
+export function medianPeriodLength(cycles, doc) {
+  return describeLengths(naturalPeriodLengths(cycles, doc)).median;
 }

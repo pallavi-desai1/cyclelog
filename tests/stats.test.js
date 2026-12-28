@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { describeLengths, cycleStats } from '../src/stats.js';
+import { describeLengths, cycleStats, medianPeriodLength } from '../src/stats.js';
 
 const cycle = (length, excluded = false) => ({ length, excluded });
 
@@ -88,5 +88,20 @@ describe('cycleStats', () => {
     const result = cycleStats([cycle(0), cycle(-3), cycle(28)]);
     expect(result.all.n).toBe(1);
     expect(result.all.mean).toBe(28);
+  });
+});
+
+describe('medianPeriodLength', () => {
+  it('is the median of natural, completed period lengths', () => {
+    const cycles = [
+      { start: '2015-04-20', nextStart: '2015-05-20', length: 30, periodLength: 5 },
+      { start: '2015-05-20', nextStart: '2015-06-18', length: 29, periodLength: 6 },
+    ];
+    expect(medianPeriodLength(cycles, {})).toBe(5.5);
+  });
+
+  it('returns null rather than a default when no period length is known', () => {
+    const open = [{ start: '2015-04-20', nextStart: '2015-05-20', length: 30, periodLength: null }];
+    expect(medianPeriodLength(open, {})).toBeNull();
   });
 });
