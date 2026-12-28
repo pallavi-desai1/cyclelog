@@ -256,23 +256,26 @@ export function cycleFor(boundaries, iso, asOfISO = null) {
 // covers its start day only (`end ?? start`, as everywhere else in the app).
 // Suppression reuses suppressed(), which reads expectedEffect alone: the
 // partner's copy has the method name stripped. It is judged at `iso` and at
-// the cycle's descent day (the day cycleWindows judges), so the name is
+// the used window's descent day (the day cycleWindows judges), so the name is
 // silent wherever either the day or its window would be.
 export function phaseAt(doc, iso, { boundaries, periodLength, asOfISO = null, windows = null }) {
   if ((doc?.spans ?? []).some(s => s.start <= iso && iso <= (s.end ?? s.start))) return 'period';
   const cycle = cycleFor(boundaries, iso, asOfISO);
   if (cycle === null) return 'unknown';
-  const descent = descentFor(cycle.nextStart);
-  if (suppressed(doc, iso) || suppressed(doc, descent)) return 'unknown';
-  // A projected cycle has no logged bleeding, so its period block is the
-  // median length; with none known it has no block rather than a zero-day one.
-  if (cycle.source === 'projected' && Number.isFinite(periodLength)
-      && iso <= addDays(cycle.start, periodLength - 1)) return 'period';
   // A window the caller computed for this cycle carries any ovulation-test
   // override, so it is the one the calendar marks; use it. An absent window
   // means "not in the range asked for", never "no fertile days": fall back to
   // the arithmetic descent rather than turning a fertile day into another name.
   const given = (windows ?? []).find(x => x.cycleStart === cycle.start);
+  // Suppression is judged at the descent of the window actually used, the
+  // point cycleWindows and movedNextStart judge: a moved window must not be
+  // taken on evidence the calendar declines to draw.
+  const descent = given?.descent ?? descentFor(cycle.nextStart);
+  if (suppressed(doc, iso) || suppressed(doc, descent)) return 'unknown';
+  // A projected cycle has no logged bleeding, so its period block is the
+  // median length; with none known it has no block rather than a zero-day one.
+  if (cycle.source === 'projected' && Number.isFinite(periodLength)
+      && iso <= addDays(cycle.start, periodLength - 1)) return 'period';
   const w = given ?? windowFor(descent, cycle.start);
   if (w === null) return 'unknown';
   if (iso < w.from) return 'follicular';

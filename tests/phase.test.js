@@ -292,39 +292,38 @@ describe('phaseAt', () => {
   const doc = { spans: [{ start: '2015-03-01', end: '2015-03-05' }, { start: '2015-03-29' }] };
   // Cycle 03-01 runs to the logged 03-29 (descent 03-15, window 03-11..03-16);
   // the current cycle 03-29 + 28 days gives descent 04-12, window 04-08..04-13.
-  const windows = {
+  const input = {
     boundaries: cycleBoundaries(doc, { origin: '2015-03-29', length: 28, horizonISO: '2015-12-31' }),
     periodLength: 5,
   };
 
   it('names a logged bleeding day', () => {
-    expect(phaseAt(doc, '2015-03-03', windows)).toBe('period');
+    expect(phaseAt(doc, '2015-03-03', input)).toBe('period');
   });
   it('names the days before the window', () => {
-    expect(phaseAt(doc, '2015-03-08', windows)).toBe('follicular');
+    expect(phaseAt(doc, '2015-03-08', input)).toBe('follicular');
   });
   it('names the window', () => {
-    expect(phaseAt(doc, '2015-03-11', windows)).toBe('fertile');
-    expect(phaseAt(doc, '2015-03-16', windows)).toBe('fertile');
+    expect(phaseAt(doc, '2015-03-11', input)).toBe('fertile');
+    expect(phaseAt(doc, '2015-03-16', input)).toBe('fertile');
   });
   it('names the days after the window', () => {
-    expect(phaseAt(doc, '2015-03-20', windows)).toBe('luteal');
+    expect(phaseAt(doc, '2015-03-20', input)).toBe('luteal');
   });
   it('covers an open span on its start day only, matching calendar and day', () => {
-    expect(phaseAt(doc, '2015-03-29', windows)).toBe('period');
-    expect(phaseAt(doc, '2015-03-30', windows)).not.toBe('period');
-    expect(phaseAt(doc, '2015-03-31', windows)).not.toBe('period');
+    expect(phaseAt(doc, '2015-03-29', input)).toBe('period');
+    expect(phaseAt(doc, '2015-03-30', input)).not.toBe('period');
+    expect(phaseAt(doc, '2015-03-31', input)).not.toBe('period');
   });
   it('matches the window of the cycle containing the date, not stored order', () => {
-    const two = windows;
-    expect(phaseAt(doc, '2015-04-05', two)).toBe('follicular');
-    expect(phaseAt(doc, '2015-04-10', two)).toBe('fertile');
-    expect(phaseAt(doc, '2015-04-20', two)).toBe('luteal');
+    expect(phaseAt(doc, '2015-04-05', input)).toBe('follicular');
+    expect(phaseAt(doc, '2015-04-10', input)).toBe('fertile');
+    expect(phaseAt(doc, '2015-04-20', input)).toBe('luteal');
   });
   it('is unknown with no cycle to count from', () => {
     expect(phaseAt({}, '2015-03-20', { boundaries: [], periodLength: 5 })).toBe('unknown');
   });
-  it('is unknown when the cycle has no window, as under a suppressing method', () => {
+  it('is unknown when no boundary contains the date', () => {
     expect(phaseAt(doc, '2015-03-20', { boundaries: [], periodLength: 5 })).toBe('unknown');
   });
   it('keeps the fertile mark on a bleeding day in a short cycle, and still names the day period', () => {
@@ -590,6 +589,9 @@ describe('phaseAt on boundaries', () => {
     // Projected cycle 1: 2015-03-26 .. 2015-04-23. Period 03-26..03-30 (5 days).
     // Descent 04-23 - 14 = 04-09, window 04-05..04-10.
     expect(at('2015-03-28')).toBe('period');
+    // Five days from 03-26: the last is 03-30, the next day is follicular.
+    expect(at('2015-03-30')).toBe('period');
+    expect(at('2015-03-31')).toBe('follicular');
     expect(at('2015-04-02')).toBe('follicular');
     expect(at('2015-04-09')).toBe('fertile');
     expect(at('2015-04-15')).toBe('luteal');
@@ -644,6 +646,27 @@ describe('suppression silences the phase name', () => {
     // expectedEffect. Suppression must fire off the effect alone.
     const d = { spans, birthControl: [{ startedOn: '2015-03-10', endedOn: null, expectedEffect: 'suppress' }] };
     expect(phaseAt(d, '2015-04-09', input(d))).toBe('unknown');
+  });
+  it('silences when only the window descent is covered, not the day', () => {
+    // Episode starts 04-01; 03-28 is uncovered but projected cycle 1's descent (04-09) is.
+    const e = [{ method: 'implant', startedOn: '2015-04-01', endedOn: null, expectedEffect: 'suppress' }];
+    expect(at(e, '2015-03-28')).toBe('unknown');
+  });
+  it('silences when only the day is covered, not the window descent', () => {
+    // Episode 03-10..04-01 covers 03-28 but ended before the descent (04-09).
+    const e = [{ method: 'implant', startedOn: '2015-03-10', endedOn: '2015-04-01', expectedEffect: 'suppress' }];
+    expect(at(e, '2015-03-28')).toBe('unknown');
+  });
+  it('judges suppression at the moved window descent, not the arithmetic one', () => {
+    // A test moved projected cycle 1's window to 04-10..04-15 (descent 04-14).
+    // The episode starts 04-12: it covers the moved descent, not the arithmetic
+    // one (04-09), and not the day itself (04-11).
+    const e = [{ method: 'implant', startedOn: '2015-04-12', endedOn: null, expectedEffect: 'suppress' }];
+    const d = { spans, birthControl: e };
+    const moved = [{ from: '2015-04-10', descent: '2015-04-14', to: '2015-04-15', cycleStart: '2015-03-26', fromTest: true }];
+    expect(phaseAt(d, '2015-04-11', { ...input(d), windows: moved })).toBe('unknown');
+    // Arithmetic window 04-05..04-10, so 04-11 is luteal and nothing is covered.
+    expect(phaseAt(d, '2015-04-11', input(d))).toBe('luteal');
   });
   it('still names a logged bleeding day inside an open suppressing episode', () => {
     // Bleeding she recorded is an observation; suppression silences only what
