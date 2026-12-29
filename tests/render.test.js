@@ -340,61 +340,98 @@ describe('the day panel', () => {
   const detail = (overrides = {}) => ({ ...base, ...overrides });
 
   describe('the phase line', () => {
-    const far = (overrides = {}) => renderDay(detail({ phase: 'follicular', cycleSource: 'projected', cyclesAhead: 5, uncertaintyDays: 10, ...overrides }));
+    // A day that has not happened: isFuture is what chooses the wording.
+    const future = (overrides = {}) => detail({ isFuture: true, phase: 'follicular', cycleSource: 'projected', cyclesAhead: 5, uncertaintyDays: 10, ...overrides });
+    const text = html => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
 
     it('names a past phase plainly', () => {
       const html = renderDay(detail({ phase: 'luteal', cycleSource: 'logged', cyclesAhead: 0, uncertaintyDays: null }));
       expect(html).toContain('Luteal');
-      expect(html).not.toMatch(/Predicted phase|cycles ahead|could be off/);
+      expect(html).not.toMatch(/Predicted phase|cycles ahead|could be off/i);
     });
 
-    it('names the current cycle plainly too', () => {
-      const html = renderDay(detail({ phase: 'luteal', cycleSource: 'current', cyclesAhead: 0, uncertaintyDays: null }));
+    it('names today, in the current cycle, plainly too', () => {
+      const html = renderDay(detail({ isToday: true, phase: 'luteal', cycleSource: 'current', cyclesAhead: 0, uncertaintyDays: null }));
       expect(html).toContain('Luteal');
-      expect(html).not.toMatch(/Predicted phase|cycles ahead|could be off/);
+      expect(html).not.toMatch(/Predicted phase|cycles ahead|could be off/i);
     });
 
-    it('marks a near-future phase as predicted', () => {
-      const html = renderDay(detail({ phase: 'follicular', cycleSource: 'projected', cyclesAhead: 1, uncertaintyDays: 2 }));
+    it('hedges a future day in the CURRENT cycle: it has not happened', () => {
+      const html = renderDay(detail({ isFuture: true, phase: 'follicular', cycleSource: 'current', cyclesAhead: 0, uncertaintyDays: null }));
+      expect(text(html)).toContain('Predicted phase — Follicular');
+      expect(html).not.toMatch(/cycles ahead|could be off|undefined|null/);
+      expect(html).not.toContain('Phase</span>');
+    });
+
+    it('marks a near-future phase as predicted, and carries the error when there is one', () => {
+      const html = renderDay(future({ cyclesAhead: 1, uncertaintyDays: 2 }));
       expect(html).toMatch(/Predicted phase/);
+      expect(text(html)).toContain('Predicted phase — Follicular. Could be off by 2 days.');
       expect(html).not.toMatch(/cycles ahead/);
     });
 
+    it('says nothing about error on a near day when no honest number exists', () => {
+      const html = renderDay(future({ cyclesAhead: 1, uncertaintyDays: null }));
+      expect(text(html)).toContain('Predicted phase — Follicular');
+      expect(html).not.toMatch(/off by|cycles ahead/);
+    });
+
     it('still reads as near on the last drawn cycle, and as far on the first undrawn one', () => {
-      const edge = n => renderDay(detail({ phase: 'follicular', cycleSource: 'projected', cyclesAhead: n, uncertaintyDays: 6 }));
+      const edge = n => renderDay(future({ cyclesAhead: n, uncertaintyDays: 6 }));
       expect(edge(DRAWN_CYCLES)).not.toMatch(/cycles ahead/);
       expect(edge(DRAWN_CYCLES + 1)).toContain(`${DRAWN_CYCLES + 1} cycles ahead`);
     });
 
     it('carries the distance and the error past the drawn horizon', () => {
-      const html = far();
-      expect(html).toContain('5 cycles ahead');
-      expect(html).toContain('10 days');
-      expect(html).toContain('could be off by');
+      const html = renderDay(future());
+      expect(text(html)).toContain('Predicted phase — Follicular. That is 5 cycles ahead, so it could be off by 10 days.');
     });
 
     it('falls back to a qualitative floor when no honest number exists', () => {
-      const html = far({ uncertaintyDays: null });
+      const html = renderDay(future({ uncertaintyDays: null }));
       expect(html).toContain('5 cycles ahead');
       expect(html).toContain('a week or more');
       expect(html).not.toMatch(/0 days|null/);
     });
 
-    it('prints nothing for an unknown phase', () => {
-      expect(renderDay(detail({ phase: 'unknown' }))).not.toMatch(/Phase/);
-      expect(far({ phase: 'unknown', uncertaintyDays: null })).not.toMatch(/Phase|null|cycles ahead/);
+    it('treats a zero or negative error as no honest number', () => {
+      for (const u of [0, -3]) {
+        const far = renderDay(future({ uncertaintyDays: u }));
+        expect(far).toContain('a week or more');
+        expect(far).not.toMatch(/\b-?\d+ days?\b/);
+        const near = renderDay(future({ cyclesAhead: 1, uncertaintyDays: u }));
+        expect(near).not.toMatch(/off by|\d+ days?/);
+      }
     });
 
+    it('says "1 day", not "1 days"', () => {
+      expect(renderDay(future({ cyclesAhead: 1, uncertaintyDays: 1 }))).toContain('off by 1 day.');
+      expect(renderDay(future({ uncertaintyDays: 1 }))).toContain('off by 1 day.');
+    });
+
+    it('does not print "undefined cycles ahead" when the distance is missing', () => {
+      const html = renderDay(future({ cyclesAhead: undefined }));
+      expect(html).toContain('Predicted phase — Follicular');
+      expect(html).not.toMatch(/cycles ahead|undefined|NaN/);
+    });
+
+    it('prints nothing for an unknown phase', () => {
+      expect(renderDay(detail({ phase: 'unknown' }))).not.toMatch(/Phase/);
+      expect(renderDay(future({ phase: 'unknown', uncertaintyDays: null }))).not.toMatch(/Phase|null|cycles ahead/);
+    });
+
+    // Not always-pass: dropping `!phase.name` in phaseBase makes this throw
+    // (reads .charAt of undefined).
     it('prints nothing when the detail carries no phase at all', () => {
       expect(renderDay(detail())).not.toMatch(/Phase|null|undefined/);
     });
 
-    it('on a fertile projected day, says the phase and carries the caveat, once each, without contradiction', () => {
-      const html = renderDay(detail({
-        phase: 'fertile', cycleSource: 'projected', cyclesAhead: 5, uncertaintyDays: 10,
-        isFertile: true, caveat: { fixed: 'FIXED', uncertainty: null },
+    it('on a fertile projected day, says the phase once, without the stutter, and carries the caveat once', () => {
+      const html = renderDay(future({
+        phase: 'fertile', isFertile: true, caveat: { fixed: 'FIXED', uncertainty: null },
       }));
-      expect(html).toContain('could be off by 10 days');
+      expect(text(html)).toContain('Predicted phase — Fertile window. That is 5 cycles ahead, so it could be off by 10 days.');
+      expect(html).not.toMatch(/Fertile window, predicted/);
       expect(html.match(/FIXED/g)).toHaveLength(1);
       expect(html.match(/class="caveat"/g)).toHaveLength(1);
       expect(html.match(/Predicted phase/g)).toHaveLength(1);
@@ -402,12 +439,16 @@ describe('the day panel', () => {
     });
 
     it('a fertile day with no caveat passed still fails safe to the fixed warning, once', () => {
-      const html = renderDay(detail({ phase: 'fertile', cycleSource: 'projected', cyclesAhead: 5, uncertaintyDays: null, isFertile: true }));
+      const html = renderDay(future({ phase: 'fertile', uncertaintyDays: null, isFertile: true }));
       expect(html.match(/class="caveat"/g)).toHaveLength(1);
     });
 
+    it('a past fertile day keeps the calendar\'s own wording', () => {
+      expect(renderDay(detail({ phase: 'fertile', cycleSource: 'logged' }))).toContain('Fertile window, predicted');
+    });
+
     it('reads the same on her partner\'s screen, with no edit control', () => {
-      const d = detail({ phase: 'follicular', cycleSource: 'projected', cyclesAhead: 5, uncertaintyDays: 10 });
+      const d = future();
       const theirs = renderDay(d, { canEdit: false });
       expect(theirs).toContain('5 cycles ahead');
       expect(theirs).toContain('10 days');

@@ -18,26 +18,41 @@ function line(label, value, className = '') {
   return `<p${classes}><span class="label">${escapeHtml(label)}</span> <span class="value">${value}</span></p>`;
 }
 
-// 'unknown' is the absence of a phase, not a phase: nothing is printed.
-function phaseLabel(phase) {
+// One vocabulary for phase names. 'unknown' is the absence of a phase, not a
+// phase: null, and nothing is printed.
+function phaseBase(phase) {
   if (!phase || !phase.name || phase.name === 'unknown') return null;
-  const name = phase.name === 'fertile' ? 'fertile window, predicted' : phase.name;
+  const name = phase.name === 'fertile' ? 'fertile window' : phase.name;
   return name.charAt(0).toUpperCase() + name.slice(1);
 }
 
-// The phase sentence, hedged by how far ahead the day is. Three wordings,
-// chosen on where the day came from and how many cycles out it is, against the
-// horizon the calendar draws to. Everything here arrives decided:
-// `uncertaintyDays` is null when there is no honest number, and then the floor
-// is said in words. Nothing is computed from sigma in this file.
+// The calendar mark and legend's form of the name: a fertile day is a
+// prediction wherever it falls, and says so.
+function phaseLabel(phase) {
+  const name = phaseBase(phase);
+  return name !== null && phase.name === 'fertile' ? `${name}, predicted` : name;
+}
+
+// The phase sentence, hedged by FUTURITY: a day that has not happened is a
+// prediction, whichever cycle it sits in. Three wordings: plain for a day that
+// is past or today; "Predicted phase" for a future day within the drawn
+// horizon (carrying the error when the data has one); and, beyond the horizon,
+// the distance and the error. Everything arrives decided: `uncertaintyDays` is
+// null when there is no honest number, and then the floor is said in words.
+// Nothing is computed from sigma in this file. A future fertile day names the
+// base phase only ("Fertile window"): "predicted" is already in the wording.
 function phaseSentence(detail) {
-  const label = phaseLabel({ name: detail.phase });
-  if (label === null) return null;
-  if (detail.cycleSource !== 'projected') return escapeHtml(label);
-  const named = `Predicted phase — ${escapeHtml(label)}`;
-  if (detail.cyclesAhead <= DRAWN_CYCLES) return named;
-  const off = !Number.isFinite(detail.uncertaintyDays) ? 'a week or more' : `${escapeHtml(detail.uncertaintyDays)} days`;
-  return `${named}. That is ${escapeHtml(detail.cyclesAhead)} cycles ahead, so it could be off by ${off}.`;
+  const phase = { name: detail.phase };
+  if (phaseBase(phase) === null) return null;
+  if (!detail.isFuture) return escapeHtml(phaseLabel(phase));
+  const named = `Predicted phase — ${escapeHtml(phaseBase(phase))}`;
+  const honest = Number.isFinite(detail.uncertaintyDays) && detail.uncertaintyDays > 0;
+  const ahead = detail.cyclesAhead;
+  if (!Number.isFinite(ahead) || ahead <= DRAWN_CYCLES) {
+    return honest ? `${named}. Could be off by ${escapeHtml(days(detail.uncertaintyDays))}.` : named;
+  }
+  const off = honest ? escapeHtml(days(detail.uncertaintyDays)) : 'a week or more';
+  return `${named}. That is ${escapeHtml(ahead)} cycles ahead, so it could be off by ${off}.`;
 }
 
 // The caveat strings arrive built, in the data; this only prints them.
@@ -239,7 +254,7 @@ export function renderDay(detail, { canEdit = true } = {}) {
   }
 
   const phaseText = phaseSentence(detail);
-  if (phaseText !== null) parts.push(line(detail.cycleSource === 'projected' ? '' : 'Phase', phaseText));
+  if (phaseText !== null) parts.push(line(detail.isFuture ? '' : 'Phase', phaseText));
 
   if (detail.isFuture) parts.push(line('', 'Still to come'));
   if (detail.predicted) parts.push(line('', 'Period expected on this day'));

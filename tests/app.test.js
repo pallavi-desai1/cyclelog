@@ -19,7 +19,7 @@ async function loadWindowFns() {
   const { addDays } = await import('../src/dates.js');
   const { DRAWN_CYCLES } = await import('../src/calendar.js');
   const text = app();
-  const start = text.indexOf('// Every fertile window overlapping');
+  const start = text.indexOf('function windowsForPanel(');
   const end = text.indexOf('\n}\n', text.indexOf('function windowsFor(')) + 2;
   return new Function('cycleBoundaries', 'cycleWindows', 'addDays', 'DRAWN_CYCLES',
     `${text.slice(start, end)}\nreturn { windowsFor, windowsForPanel, DRAWN_CYCLES };`)(cycleBoundaries, cycleWindows, addDays, DRAWN_CYCLES);
