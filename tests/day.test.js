@@ -325,3 +325,110 @@ describe('the phase of the day', () => {
     expect(detail.phase).toBe('fertile');
   });
 });
+
+// Spec §13 Ruling 1's second sentence, as finally ruled: the projections are
+// still generated (dropping them in summary.js also dropped the fertile window
+// of any cycle falling after a method's recorded end — hiding a flagged day),
+// and the PANEL withholds the cycle position wherever it declines to name a
+// projected cycle's phase. Without that, a day under a "No period expected"
+// headline read "Cycle Day 3 of this cycle" with no phase and no hedge beside
+// it, and on her partner's copy the method line that hints at why is stripped.
+// End to end, through the real buildSummary and the real scope projection: the
+// bug was in the seam between the summary's boundaries and the panel.
+describe('a projected cycle whose phase the app will not name', () => {
+  const FOUR_SPANS = [
+    { start: '2015-01-01', end: '2015-01-05', source: 'test' },
+    { start: '2015-01-29', end: '2015-02-02', source: 'test' },
+    { start: '2015-02-26', end: '2015-03-02', source: 'test' },
+    { start: '2015-03-26', end: '2015-03-30', source: 'test' },
+  ];
+  // Anchor 2015-03-26, length 28, so the projections start 04-23, 05-21, 06-18,
+  // 07-16, 08-13, 09-10 (index 6) and 10-08 (index 7).
+  const withMethod = episode => doc({ spans: FOUR_SPANS, birthControl: [episode] });
+  const OPEN_IMPLANT = { startedOn: '2015-06-01', endedOn: null, method: 'implant', expectedEffect: 'suppress' };
+  const TODAY = '2015-07-15';
+
+  // The panel exactly as src/ui/app.js assembles it: the summary's own
+  // boundaries, and the windows built from that one list.
+  const panel = async (d, dateISO, todayISO = TODAY) => {
+    const { buildSummary } = await import('../src/summary.js');
+    const summary = buildSummary(d, todayISO);
+    const windows = cycleWindows(d, {
+      boundaries: summary.phase.boundaries, fromISO: '0000-01-01', toISO: '9999-12-31',
+    });
+    return {
+      summary,
+      detail: dayDetail(d, dateISO, {
+        todayISO,
+        adaptedDate: summary.adapted.date,
+        windows,
+        boundaries: summary.phase.boundaries,
+        periodLength: summary.phase.periodLength,
+        sigma: summary.phase.sigma,
+      }),
+    };
+  };
+
+  it('reports no cycle position on a suppressed future day, though the projection exists', async () => {
+    const d = withMethod(OPEN_IMPLANT);
+    const { summary, detail } = await panel(d, '2015-10-10');
+    expect(summary.headline.kind).toBe('no-period');
+    // The projection IS generated: this is a withheld position, not a missing
+    // cycle, which is what keeps post-method windows alive (see below).
+    expect(summary.phase.boundaries.some(b => b.source === 'projected')).toBe(true);
+    expect(detail.phase).toBe('unknown');
+    expect(detail).toMatchObject({
+      cycleStart: null, cycleDay: null, cycleSource: null,
+      cyclesAhead: 0, uncertaintyDays: null,
+    });
+  });
+
+  it('does the same on the partner’s copy, which carries no method name', async () => {
+    const { projectDocument } = await import('../src/sync/scope.js');
+    const his = projectDocument(withMethod(OPEN_IMPLANT), 'dates');
+    expect(his.birthControl[0].method).toBeUndefined();
+    const { detail } = await panel(his, '2015-10-10');
+    expect(detail.phase).toBe('unknown');
+    expect(detail).toMatchObject({ cycleStart: null, cycleDay: null, cyclesAhead: 0 });
+  });
+
+  it('withholds the position for every reason the phase is unknown, not only suppression', async () => {
+    // An unrecognised expectedEffect silences the phase (imported documents are
+    // not guaranteed a validated value) while the prediction still reads 'late',
+    // so the projections are there and the position must still be withheld.
+    const d = withMethod({ startedOn: '2015-06-01', endedOn: null, method: 'implant', expectedEffect: 'mystery' });
+    const { summary, detail } = await panel(d, '2015-10-10');
+    expect(summary.adapted.status).toBe('late');
+    expect(summary.phase.boundaries.some(b => b.source === 'projected')).toBe(true);
+    expect(detail.phase).toBe('unknown');
+    expect(detail).toMatchObject({ cycleStart: null, cycleDay: null, cyclesAhead: 0 });
+  });
+
+  it('keeps the window, the phase and the position past a method’s recorded end', async () => {
+    // The regression this reshape exists to prevent. The implant is recorded as
+    // ending 2015-09-01, so today still reads "No period expected" — but
+    // projection 6 (09-10 .. 10-08) has its descent on 09-24, after the method
+    // is gone. Its window (09-20 .. 09-25) must be drawn, named and positioned.
+    const d = withMethod({ ...OPEN_IMPLANT, endedOn: '2015-09-01' });
+    const { summary, detail } = await panel(d, '2015-09-24');
+    expect(summary.adapted.status).toBe('not-expected');
+    expect(detail.isFertile).toBe(true);
+    expect(detail.phase).toBe('fertile');
+    expect(detail).toMatchObject({ cycleStart: '2015-09-10', cycleDay: 15, cyclesAhead: 6 });
+    // ...while a day inside the suppressed stretch still says nothing: projection
+    // 5's descent (08-27) falls before the method's end.
+    const earlier = await panel(d, '2015-08-27');
+    expect(earlier.detail.isFertile).toBe(false);
+    expect(earlier.detail).toMatchObject({ phase: 'unknown', cycleStart: null, cycleDay: null });
+  });
+
+  it('leaves today and past days exactly as they were', async () => {
+    const d = withMethod(OPEN_IMPLANT);
+    // Today is day 112 of the current cycle, anchored on a logged start: that
+    // number is arithmetic from an observation and must survive.
+    const { detail } = await panel(d, TODAY);
+    expect(detail).toMatchObject({ cycleSource: 'current', cycleStart: '2015-03-26', cycleDay: 112 });
+    const logged = await panel(d, '2015-01-20');
+    expect(logged.detail).toMatchObject({ cycleSource: 'logged', cycleStart: '2015-01-01', cycleDay: 20 });
+  });
+});

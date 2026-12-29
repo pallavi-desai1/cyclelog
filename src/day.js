@@ -57,8 +57,24 @@ export function dayDetail(doc, dateISO, {
   // the current cycle) from a future one (its projection).
   const known = Array.isArray(boundaries) ? boundaries : [];
   const cycle = cycleFor(known, dateISO, todayISO);
-  const cycleStart = cycle === null ? null : cycle.start;
-  const cyclesAhead = cycle !== null && cycle.source === 'projected' ? cycle.index : 0;
+  const phase = phaseAt(doc, dateISO, {
+    boundaries: known, periodLength, asOfISO: todayISO, windows,
+  });
+  // Spec §13 Ruling 1: where the app declines to NAME a projected cycle's
+  // phase it must not state a cycle POSITION either. "Cycle Day 1 of this
+  // cycle" is a bare number with no hedge beside it, on a day the app has just
+  // refused to describe and, under a suppressing method, beneath a headline
+  // that says no period is expected -- worse on the partner's copy, where the
+  // method line that hints at why is stripped. The position is withheld for
+  // EVERY reason the phase is unknown (an unrecognised expectedEffect
+  // included), not suppression alone. The result is the same shape dayDetail
+  // produces with no boundaries at all, so the panel simply renders nothing.
+  // Only PROJECTED cycles: today and past days resolve to the current or a
+  // logged cycle, and "day 112 of this cycle" is arithmetic from an
+  // observation, which stands however little else can be said about the day.
+  const named = cycle === null || (cycle.source === 'projected' && phase === 'unknown') ? null : cycle;
+  const cycleStart = named === null ? null : named.start;
+  const cyclesAhead = named !== null && named.source === 'projected' ? named.index : 0;
   // Uncertainty compounds linearly. A rounded zero is withheld: it would claim
   // a precision the model has not earned.
   const rounded = Number.isFinite(sigma) && sigma > 0 ? Math.round(cyclesAhead * sigma) : 0;
@@ -73,12 +89,10 @@ export function dayDetail(doc, dateISO, {
 
     cycleStart,
     cycleDay: cycleStart === null ? null : diffDays(cycleStart, dateISO) + 1,
-    cycleSource: cycle === null ? null : cycle.source,
+    cycleSource: named === null ? null : named.source,
     cyclesAhead,
     uncertaintyDays: rounded > 0 ? rounded : null,
-    phase: phaseAt(doc, dateISO, {
-      boundaries: known, periodLength, asOfISO: todayISO, windows,
-    }),
+    phase,
 
     isPeriod: span !== null,
     periodDay: span === null ? null : diffDays(span.start, dateISO) + 1,
