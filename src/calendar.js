@@ -20,9 +20,12 @@ export const MONTH_NAMES = [
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
 
-// How far past today the picker reaches: a year, so she can plan around the
-// phases of upcoming months. It stops at twelve on purpose: the app projects
-// from her recent cycles, and makes no claim about anything further out.
+// How far past today the PICKER reaches: a year, so she can plan around the
+// phases of upcoming months. Twelve months is a navigation limit, not the
+// model's: phaseAt names a phase out to HORIZON_MONTHS (24) in src/phase.js,
+// and the eighteen-month regression case in spec §10 depends on it answering
+// that far. Do not "align" HORIZON_MONTHS down to this number — the two bound
+// different things, and a day the panel can be opened on must have an answer.
 const MONTHS_AHEAD = 12;
 
 export function monthOf(iso) {

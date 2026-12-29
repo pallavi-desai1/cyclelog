@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import { days, buildSummary, uncertaintyCaveat } from '../src/summary.js';
 import { addDays } from '../src/dates.js';
+import { cycleFor } from '../src/phase.js';
+import { projectDocument } from '../src/sync/scope.js';
 
 // De-identified fixture: 28-day cycles in 2015, outside the range of any real
 // data in this repository. The expected figures below were obtained two ways:
@@ -464,16 +466,20 @@ describe('summary.phase', () => {
   });
 
   it('exposes the boundaries, period length and sigma the day panels read', () => {
+    // Period lengths 4, 5 and 9 over the three completed cycles (the 03-26 one
+    // is still open, so it contributes none): median 5, mean 6. The spread is
+    // deliberate — with every period the same length this assertion could not
+    // tell medianPeriodLength's median from a mean (Important 4).
     const d = {
       spans: [
-        { start: '2015-01-01', end: '2015-01-05' }, { start: '2015-01-29', end: '2015-02-02' },
-        { start: '2015-02-26', end: '2015-03-02' },
+        { start: '2015-01-01', end: '2015-01-04' }, { start: '2015-01-29', end: '2015-02-02' },
+        { start: '2015-02-26', end: '2015-03-06' }, { start: '2015-03-26', end: '2015-03-30' },
       ],
     };
-    const s = buildSummary(d, '2015-03-12');
+    const s = buildSummary(d, '2015-04-05');
     const proj = s.phase.boundaries.filter(b => b.source === 'projected');
     // Projections are kept, not filtered: first at anchor + 28, many beyond the drawn three.
-    expect(proj[0]).toMatchObject({ start: '2015-03-26', index: 1 });
+    expect(proj[0]).toMatchObject({ start: '2015-04-23', index: 1 });
     expect(proj.length).toBeGreaterThan(12);
     expect(s.phase.boundaries.filter(b => b.source === 'current')).toHaveLength(1);
     expect(s.phase.periodLength).toBe(5);
@@ -481,10 +487,59 @@ describe('summary.phase', () => {
     expect(s.phase.sigma).not.toBeNull();
   });
 
-  it('keeps no temporary projected-cycle filter or marker in phaseBlock', () => {
+  // This began as "no `source !== 'projected'` anywhere", pinning that Task 9's
+  // temporary blanket filter was gone. Spec §13 Ruling 1 then required ONE
+  // deliberate projected-boundary filter, gated on the no-period state, so the
+  // blanket assertion would now forbid the ruling itself. What it meant stays
+  // pinned: any such filter must be conditional (the behaviour either way is
+  // pinned by the test above and the §13 Ruling 1 tests below), and no Task 9
+  // scaffolding may be left behind.
+  it('keeps no unconditional projected-cycle filter or Task 9 marker in phaseBlock', () => {
     const src = readFileSync(new URL('../src/summary.js', import.meta.url), 'utf8');
-    expect(src).not.toMatch(/source\s*!==\s*'projected'/);
     expect(src).not.toContain('TODO(Task 9)');
+    const filters = src.split('\n').filter(line => /source\s*!==\s*'projected'/.test(line));
+    for (const line of filters) expect(line).toContain("'not-expected'");
+  });
+
+  // Important 2 (whole-branch review): spec §13 Ruling 1's second sentence —
+  // "No projected cycles are generated at all while the current method is
+  // expected to suppress and she has not bled on it." Silencing only the phase
+  // NAME left "Cycle Day 1 of this cycle" on a projected day under a headline
+  // that says no period is expected: a bare number with no hedge.
+  describe('§13 Ruling 1: no projected cycles in the no-period state', () => {
+    const asOf = '2015-07-15';
+
+    it('drops the projected boundaries but keeps the current cycle', () => {
+      const s = buildSummary(doc(SUPPRESS), asOf);
+      expect(s.adapted.status).toBe('not-expected');
+      expect(s.phase.boundaries.some(b => b.source === 'projected')).toBe(false);
+      // The current cycle stays: "day 112 of this cycle" is arithmetic from a
+      // logged start, not a projection.
+      expect(s.phase.boundaries.filter(b => b.source === 'current')).toHaveLength(1);
+      expect(s.lastPeriod.dayOfCycle).toBe(112);
+      // A future day therefore gets no cycle at all, so the panel names no
+      // phase and no cycle day rather than an unhedged "Cycle Day 1".
+      expect(cycleFor(s.phase.boundaries, '2015-10-10', asOf)).toBeNull();
+      expect(cycleFor(s.phase.boundaries, '2016-06-10', asOf)).toBeNull();
+    });
+
+    it('does the same on the partner’s copy, which has no method name at all', () => {
+      const his = projectDocument(doc(SUPPRESS), 'dates');
+      expect(his.birthControl[0].method).toBeUndefined();
+      const s = buildSummary(his, asOf);
+      expect(s.adapted.status).toBe('not-expected');
+      expect(s.phase.boundaries.some(b => b.source === 'projected')).toBe(false);
+      expect(s.phase.boundaries.filter(b => b.source === 'current')).toHaveLength(1);
+      expect(cycleFor(s.phase.boundaries, '2015-10-10', asOf)).toBeNull();
+    });
+
+    it('keeps the projections when the period is merely late', () => {
+      const s = buildSummary(doc(REGULATE), asOf);
+      expect(s.adapted.status).toBe('late');
+      expect(s.phase.boundaries.some(b => b.source === 'projected')).toBe(true);
+      expect(cycleFor(s.phase.boundaries, '2015-10-10', asOf))
+        .toMatchObject({ source: 'projected' });
+    });
   });
 
   it('has no period block, and no sigma, when nothing is known', () => {

@@ -39,6 +39,14 @@ export const MAX_PROJECTED_CYCLES = HORIZON_MONTHS * 31;
 // cycle an already-moved date would make cycleWindows find the test inside the
 // window it just created and report fromTest: false. Do not "unify" the two.
 // A firstNext that is not a non-empty string is ignored.
+//
+// Because the two dates can differ, the current cycle also carries
+// `coversUntil` — where its COVERAGE ends, which is the moved date when there
+// is one. Only cycleFor reads it. Without it the days between the arithmetic
+// date and a later moved one belong to no cycle at all (no phase, no cycle
+// day, immediately after today), and the days from an earlier moved date to
+// the arithmetic one read as late days of the current cycle on the very days
+// the calendar marks the next period.
 export function cycleBoundaries(doc, { origin, length, horizonISO, firstNext = null }) {
   const starts = (doc?.spans ?? []).map(s => s.start).sort();
   const out = [];
@@ -52,7 +60,14 @@ export function cycleBoundaries(doc, { origin, length, horizonISO, firstNext = n
   const at = n => (moved
     ? addDays(firstNext, Math.round(length * (n - 1)))
     : addDays(origin, Math.round(length * n)));
-  out.push({ start: origin, nextStart: addDays(origin, Math.round(length)), source: 'current', index: 0 });
+  const nextStart = addDays(origin, Math.round(length));
+  out.push({
+    start: origin,
+    nextStart,
+    coversUntil: moved ? firstNext : nextStart,
+    source: 'current',
+    index: 0,
+  });
   for (let n = 1; n <= MAX_PROJECTED_CYCLES; n++) {
     const start = at(n);
     if (start > horizonISO) break;
@@ -208,12 +223,19 @@ export function cycleWindows(doc, { boundaries, fromISO, toISO }) {
 // genuinely future and gets its projected cycle. With no usable asOfISO the
 // current cycle extends indefinitely: it names nothing it cannot support.
 // Do not collapse the overlap by picking the first match in list order.
+//
+// The current cycle's coverage end is `coversUntil` (see cycleBoundaries), not
+// `nextStart`: a positive test can move the next period either side of the
+// arithmetic date, and coverage must follow the moved date so no day in
+// between is left with no cycle, and no day on or after the moved date is
+// called a late day of the current cycle while the calendar marks the period
+// there. `nextStart` is the fallback for a boundary built without it.
 export function cycleFor(boundaries, iso, asOfISO = null) {
   const asOf = typeof asOfISO === 'string' && asOfISO !== '' ? asOfISO : null;
   const logged = boundaries.find(b => b.source === 'logged' && b.start <= iso && iso < b.nextStart);
   if (logged) return logged;
   const current = boundaries.find(b => b.source === 'current' && b.start <= iso
-    && (asOf === null || iso < b.nextStart || iso <= asOf));
+    && (asOf === null || iso < (b.coversUntil ?? b.nextStart) || iso <= asOf));
   if (current) return current;
   return boundaries.find(b => b.source === 'projected' && b.start <= iso && iso < b.nextStart) ?? null;
 }

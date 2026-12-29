@@ -608,6 +608,70 @@ describe('cycleFor', () => {
   });
 });
 
+// Critical 1 (whole-branch review): when a positive ovulation test moves the
+// next period, the current cycle's nextStart stays ARITHMETIC on purpose (the
+// override is applied once, in cycleWindows) while projection 1 starts at the
+// MOVED date. Coverage must follow the moved date in both directions, or the
+// days between the two dates belong to no cycle at all (forward) or to the
+// wrong one (backward).
+describe('cycleFor across a test-moved next period', () => {
+  const doc = { spans: [{ start: '2015-06-20' }, { start: '2015-07-18' }] };
+  // Current cycle 2015-07-18, arithmetic nextStart 2015-07-18 + 28 = 2015-08-15.
+  const build = firstNext => cycleBoundaries(doc, {
+    origin: '2015-07-18', length: 28, horizonISO: '2016-07-18', firstNext,
+  });
+
+  it('keeps the days up to a forward-moved next period in the current cycle', () => {
+    // Positive test on 2015-08-14 moves the period to 08-14 + 14 = 2015-08-28,
+    // so projection 1 runs 08-28 .. 09-25 and 08-15 .. 08-27 sit between the
+    // arithmetic date and the moved one. As of 08-14 they are all future.
+    const b = build('2015-08-28');
+    expect(b.find(x => x.source === 'current')).toMatchObject({ nextStart: '2015-08-15' });
+    expect(b.filter(x => x.source === 'projected')[0])
+      .toMatchObject({ start: '2015-08-28', nextStart: '2015-09-25', index: 1 });
+    const gap = ['2015-08-15', '2015-08-20', '2015-08-27'];
+    for (const iso of gap) {
+      expect(cycleFor(b, iso, '2015-08-14')).toMatchObject({ start: '2015-07-18', source: 'current' });
+    }
+    // The moved date itself is projection 1's first day, not a late day.
+    expect(cycleFor(b, '2015-08-28', '2015-08-14'))
+      .toMatchObject({ start: '2015-08-28', source: 'projected', index: 1 });
+  });
+
+  it('hands the days from a backward-moved next period to projection 1', () => {
+    // Positive test on 2015-07-25 moves the period to 07-25 + 14 = 2015-08-08,
+    // a week EARLIER than the arithmetic 08-15. 08-08 .. 08-14 are the first
+    // days of projection 1, which is what the calendar marks there.
+    const b = build('2015-08-08');
+    expect(b.find(x => x.source === 'current')).toMatchObject({ nextStart: '2015-08-15' });
+    for (const iso of ['2015-08-08', '2015-08-11', '2015-08-14']) {
+      expect(cycleFor(b, iso, '2015-07-26'))
+        .toMatchObject({ start: '2015-08-08', source: 'projected', index: 1 });
+    }
+    // The day before the moved date is still the current cycle's.
+    expect(cycleFor(b, '2015-08-07', '2015-07-26'))
+      .toMatchObject({ start: '2015-07-18', source: 'current' });
+    // ...and a day that has actually happened still belongs to the cycle
+    // anchored on an observation, moved date or not (the asOfISO overlap).
+    expect(cycleFor(b, '2015-08-11', '2015-08-20'))
+      .toMatchObject({ start: '2015-07-18', source: 'current' });
+  });
+
+  it('names a phase for every day up to a forward-moved next period', () => {
+    // The moved window is descent 08-14, 08-10 .. 08-15 (cycleWindows applies
+    // the override); 08-16 onwards is luteal against the moved prediction.
+    const b = build('2015-08-28');
+    const windows = cycleWindows(
+      { ...doc, days: { '2015-08-14': { tests: { ovulation: 'positive' } } } },
+      { boundaries: b, fromISO: '2015-07-01', toISO: '2015-09-30' },
+    );
+    const at = iso => phaseAt(doc, iso, { boundaries: b, periodLength: 5, asOfISO: '2015-08-14', windows });
+    expect(at('2015-08-15')).toBe('fertile');
+    expect(at('2015-08-16')).toBe('luteal');
+    expect(at('2015-08-27')).toBe('luteal');
+  });
+});
+
 describe('phaseAt on boundaries', () => {
   const doc = { spans: [{ start: '2015-01-01', end: '2015-01-05' }, { start: '2015-01-29', end: '2015-02-02' }, { start: '2015-02-26', end: '2015-03-02' }] };
   const at = (iso, periodLength = 5) => phaseAt(doc, iso, {

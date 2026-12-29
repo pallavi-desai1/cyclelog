@@ -67,13 +67,21 @@ export function settlingAfterMethod(doc, cycles, todayISO) {
 // that go with them, so no call site rebuilds them. The windows here are NOT
 // cut at the drawn horizon: the name and the contraceptive caveat must not
 // stop at the third projected cycle even though the grid stops colouring there.
+// Spec §13 Ruling 1, second sentence: no projected cycles are generated at all
+// while the method in force is expected to suppress and she has not bled on it
+// ('not-expected'). Silencing only the phase name left a projected day reading
+// "Cycle Day 1 of this cycle" — a bare number with no hedge — under a headline
+// that says no period is expected, and worse on her partner's copy, where the
+// method line that hints at why is stripped. The CURRENT boundary stays: "day
+// 112 of this cycle" is arithmetic from a logged start, not a projection.
 function phaseBlock(doc, adapted, current, todayISO, settling, cycles) {
-  const boundaries = cycleBoundaries(doc, {
+  const all = cycleBoundaries(doc, {
     origin: adapted.available ? adapted.anchor : null,
     length: adapted.available ? adapted.length : null,
     horizonISO: addDays(todayISO, 31 * HORIZON_MONTHS),
     firstNext: adapted.available && adapted.fromTest === true ? adapted.date : null,
   });
+  const boundaries = adapted.status === 'not-expected' ? all.filter(b => b.source !== 'projected') : all;
   const windows = cycleWindows(doc, {
     boundaries,
     fromISO: '0000-01-01', toISO: '9999-12-31',

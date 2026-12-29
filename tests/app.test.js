@@ -15,14 +15,34 @@ const sw = () => readFileSync(join(root, 'sw.js'), 'utf8');
 // Slices the drawn-horizon block (DRAWN_CYCLES, windowsForPanel, windowsFor)
 // out of app.js and runs it against the real modules.
 async function loadWindowFns() {
-  const { cycleWindows, cycleBoundaries } = await import('../src/phase.js');
+  const { cycleWindows } = await import('../src/phase.js');
   const { addDays } = await import('../src/dates.js');
   const { DRAWN_CYCLES } = await import('../src/calendar.js');
   const text = app();
   const start = text.indexOf('function windowsForPanel(');
   const end = text.indexOf('\n}\n', text.indexOf('function windowsFor(')) + 2;
-  return new Function('cycleBoundaries', 'cycleWindows', 'addDays', 'DRAWN_CYCLES',
-    `${text.slice(start, end)}\nreturn { windowsFor, windowsForPanel, DRAWN_CYCLES };`)(cycleBoundaries, cycleWindows, addDays, DRAWN_CYCLES);
+  return new Function('cycleWindows', 'addDays', 'DRAWN_CYCLES',
+    `${text.slice(start, end)}\nreturn { windowsFor, windowsForPanel, DRAWN_CYCLES };`)(cycleWindows, addDays, DRAWN_CYCLES);
+}
+
+// The boundary list buildSummary puts on `summary.phase`, which windowsForPanel
+// now consumes instead of deriving a second one: built here exactly as
+// src/summary.js builds it, so these stub summaries carry the real shape. The
+// horizon stands in for the summary's today + 24 months; cycleWindows
+// range-filters by the grid, so any horizon past the grid returns the same rows.
+async function withBoundaries(doc, summary, horizonISO = '2017-12-31') {
+  const { cycleBoundaries } = await import('../src/phase.js');
+  return {
+    ...summary,
+    phase: {
+      boundaries: cycleBoundaries(doc, {
+        origin: summary.adapted.anchor,
+        length: summary.adapted.length,
+        horizonISO,
+        firstNext: summary.adapted.fromTest ? summary.adapted.date : null,
+      }),
+    },
+  };
 }
 
 // Extracts the balanced-brace body of `function name(...) { ... }` from the
@@ -526,13 +546,36 @@ describe('phases and ovulation across every month', () => {
     expect(upcomingDatesFor(plain, '2015-04')).toContain('2015-04-23');
   });
 
+  // Important 3 (whole-branch review): there were two parallel derivations of
+  // the boundaries — the summary's, which the panel's phase NAME reads, and a
+  // second one here with a different horizon, which the panel's fertile MARK
+  // read. Spec §9 allows one source of truth per repaint, so the panel helper
+  // now consumes summary.phase.boundaries and derives nothing.
   it('builds the windows through the one shared builder', () => {
     const body = functionBody(app(), 'windowsForPanel');
     expect(body, 'windowsForPanel').not.toBeNull();
-    expect(body).toMatch(/cycleBoundaries\(/);
+    expect(body).toMatch(/summary\.phase\.boundaries/);
     expect(body).toMatch(/cycleWindows\(/);
-    // Pinned in cycleBoundaries, once: never re-derived here.
+    // No second derivation anywhere in the file: the boundaries are built once,
+    // in src/summary.js, and the next-start rule lives in cycleBoundaries alone.
+    expect(app()).not.toMatch(/cycleBoundaries\(/);
     expect(app()).not.toMatch(/projectForward|firstProjection/);
+  });
+
+  it('draws the panel windows from the summary\'s own boundary list, not from adapted', async () => {
+    const { windowsForPanel } = await loadWindowFns();
+    const doc = { spans: [{ start: '2015-02-26' }], days: {}, birthControl: [] };
+    // The summary exposes ONE boundary; `adapted` would, if re-derived here,
+    // yield the current cycle (03-26) and a run of projections past it. The
+    // panel must follow the list, so only that one window comes back — this is
+    // what §13 Ruling 1's dropped projections depend on reaching the panel.
+    const summary = {
+      adapted: { available: true, anchor: '2015-02-26', length: 28, date: '2015-03-26', fromTest: false },
+      phase: { boundaries: [{ start: '2015-02-26', nextStart: '2015-03-26', source: 'current', index: 0 }] },
+    };
+    const ws = windowsForPanel(doc, summary, '2015-03');
+    expect(ws.map(w => w.descent)).toEqual(['2015-03-12']);
+    expect(windowsForPanel(doc, summary, '2015-06')).toEqual([]);
   });
 
   it('draws fertile marks on the partner\'s narrowest-scope copy, and none under a suppressing method', async () => {
@@ -591,13 +634,13 @@ describe('phases and ovulation across every month', () => {
     ], days: {}, birthControl: [] };
     // Logged next start 2016-01-29: descent 01-15. Current cycle (anchor
     // 01-29, length 28) is pinned to 02-26: descent 02-12.
-    const summary = { adapted: { anchor: '2016-01-29', length: 28, date: '2016-02-26' } };
+    const summary = await withBoundaries(doc, { adapted: { anchor: '2016-01-29', length: 28, date: '2016-02-26' } });
     const jan = windowsFor(doc, summary, '2016-01');
     expect(jan.map(w => w.descent)).toContain('2016-01-15');
     const feb = windowsFor(doc, summary, '2016-02');
     expect(feb.map(w => w.descent)).toContain('2016-02-12');
     // No anchor: the current cycle has no next start, the logged one still does.
-    const none = { adapted: { anchor: null, length: null, date: null } };
+    const none = await withBoundaries(doc, { adapted: { anchor: null, length: null, date: null } });
     expect(windowsFor(doc, none, '2016-02').map(w => w.descent)).not.toContain('2016-02-12');
     expect(windowsFor(doc, none, '2016-01').map(w => w.descent)).toEqual(['2016-01-15']);
   });
@@ -605,7 +648,7 @@ describe('phases and ovulation across every month', () => {
   it('draws windows for three projected cycles and no further', async () => {
     const { windowsFor } = await loadWindowFns();
     const doc = { spans: [{ start: '2015-02-26' }] };
-    const summary = { adapted: { available: true, anchor: '2015-02-26', length: 28, date: '2015-03-26', fromTest: false } };
+    const summary = await withBoundaries(doc, { adapted: { available: true, anchor: '2015-02-26', length: 28, date: '2015-03-26', fromTest: false } });
     const drawn = month => windowsFor(doc, summary, month).map(w => w.index);
     // The March grid is built over 2015-02-19 .. 2015-04-15, so it carries both
     // the current cycle's window (03-08..03-13) and projection 1's (04-05..04-10).
@@ -617,7 +660,7 @@ describe('phases and ovulation across every month', () => {
   it('names a fertile day past the drawn horizon, so the caveat still fires', async () => {
     const { windowsFor, windowsForPanel } = await loadWindowFns();
     const doc = { spans: [{ start: '2015-02-26' }] };
-    const summary = { adapted: { available: true, anchor: '2015-02-26', length: 28, date: '2015-03-26', fromTest: false } };
+    const summary = await withBoundaries(doc, { adapted: { available: true, anchor: '2015-02-26', length: 28, date: '2015-03-26', fromTest: false } });
     // The September grid runs 2015-08-22 .. 2015-10-16 and holds two windows:
     // projection 6 (08-23..08-28) and projection 7 (09-20..09-25). Both are named
     // for the panel; neither is drawn.
@@ -630,7 +673,7 @@ describe('phases and ovulation across every month', () => {
     const { windowsFor, windowsForPanel, DRAWN_CYCLES } = await loadWindowFns();
     expect(DRAWN_CYCLES).toBe(3);
     const doc = { spans: [{ start: '2015-02-26' }] };
-    const summary = { adapted: { available: true, anchor: '2015-02-26', length: 28, date: '2015-03-26', fromTest: false } };
+    const summary = await withBoundaries(doc, { adapted: { available: true, anchor: '2015-02-26', length: 28, date: '2015-03-26', fromTest: false } });
     // Every window the panel is given carries the same rows the calendar would
     // draw, plus the ones beyond it: the filtered list is a subset, never the source.
     const panel = windowsForPanel(doc, summary, '2015-06');
@@ -645,7 +688,7 @@ describe('phases and ovulation across every month', () => {
     // A positive test on 03-05 sits outside the arithmetic window (03-08..03-13)
     // and moves the next period to 03-05 + 14 = 03-19.
     const doc = { spans: [{ start: '2015-02-26' }], days: { '2015-03-05': { tests: { ovulation: 'positive' } } }, birthControl: [] };
-    const summary = { adapted: { available: true, anchor: '2015-02-26', length: 28, date: '2015-03-19', fromTest: true } };
+    const summary = await withBoundaries(doc, { adapted: { available: true, anchor: '2015-02-26', length: 28, date: '2015-03-19', fromTest: true } });
     const ws = windowsForPanel(doc, summary, '2015-03');
     const current = ws.find(w => w.index === 0);
     const first = ws.find(w => w.index === 1);

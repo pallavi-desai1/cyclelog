@@ -92,7 +92,21 @@ describe('cycleStats', () => {
 });
 
 describe('medianPeriodLength', () => {
-  it('is the median of natural, completed period lengths', () => {
+  // Important 4 (whole-branch review): the old fixture was [5, 6], whose median
+  // and mean are both 5.5, so `.median` -> `.mean` left the whole suite green.
+  // §7.4 and Ruling 5 name a MEDIAN precisely for its robustness to one short
+  // or one straddling period, so the fixture must tell the two apart:
+  // 4, 5, 9 has median 5 and mean 6.
+  it('is the median, not the mean, of natural, completed period lengths', () => {
+    const cycles = [
+      { start: '2015-04-20', nextStart: '2015-05-20', length: 30, periodLength: 4 },
+      { start: '2015-05-20', nextStart: '2015-06-18', length: 29, periodLength: 5 },
+      { start: '2015-06-18', nextStart: '2015-07-18', length: 30, periodLength: 9 },
+    ];
+    expect(medianPeriodLength(cycles, {})).toBe(5);
+  });
+
+  it('averages the middle pair on an even sample', () => {
     const cycles = [
       { start: '2015-04-20', nextStart: '2015-05-20', length: 30, periodLength: 5 },
       { start: '2015-05-20', nextStart: '2015-06-18', length: 29, periodLength: 6 },

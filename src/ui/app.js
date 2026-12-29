@@ -20,7 +20,7 @@ import {
   monthGrid, monthOf, shiftMonth, monthLabel, projectedDates, monthRange, clampMonth, DRAWN_CYCLES,
 } from '../calendar.js';
 import { dayDetail } from '../day.js';
-import { cycleWindows, cycleBoundaries } from '../phase.js';
+import { cycleWindows } from '../phase.js';
 import {
   renderSummary, renderCalendar, renderDay, renderMonthPicker,
 } from './render.js';
@@ -649,23 +649,19 @@ function upcomingDatesFor(summary, month) {
 // what the day panel is given: detail.isFertile is what fires the contraceptive
 // caveat, so a panel served the horizon-filtered list would call a day "fertile
 // window, predicted" with no caveat beside it. Never filter this.
-// The next-start rule (the current cycle's is PINNED) lives in cycleBoundaries
-// and nowhere else. The origin is ALWAYS the logged anchor: a moved date is not
-// a logged span start, and cycleBoundaries would then return logged pairs only.
-// A test-moved date re-bases the projections via firstNext; the test override
-// itself is applied once, inside cycleWindows.
+//
+// The boundaries are the summary's own list (spec §9: one source of truth per
+// repaint) — the same one the panel's phase NAME comes from, so the name and
+// the fertile mark can never be drawn from two different derivations. Do not
+// rebuild them here: a second cycleBoundaries call would restate the anchor,
+// horizon and test-moved-date rules, and the two lists would drift apart in
+// silence. cycleWindows range-filters, and the summary's 24-month horizon
+// covers every month the picker can reach (about today + 410 days at most).
 function windowsForPanel(doc, summary, month) {
-  const toISO = addDays(`${month}-01`, 45);
-  const boundaries = cycleBoundaries(doc, {
-    origin: summary.adapted.anchor,
-    length: summary.adapted.length,
-    horizonISO: toISO,
-    firstNext: summary.adapted.fromTest ? summary.adapted.date : null,
-  });
   return cycleWindows(doc, {
-    boundaries,
+    boundaries: summary.phase.boundaries,
     fromISO: addDays(`${month}-01`, -10),
-    toISO,
+    toISO: addDays(`${month}-01`, 45),
   });
 }
 
