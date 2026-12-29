@@ -120,14 +120,14 @@ describe('app wiring', () => {
       'renderSummary(openSummary)',
       'renderCalendar(grid, { caveat: openSummary.phase.caveat })',
       "''",
-      'renderDay({ ...dayDetail(openDoc, date, { todayISO: localToday(), adaptedDate: openSummary.adapted.date, upcomingDates: upcomingDatesFor(openSummary, monthOf(date)), windows: windowsFor(openDoc, openSummary, monthOf(date)), }), caveat: openSummary.phase.caveat, })',
+      'renderDay({ ...dayDetail(openDoc, date, { todayISO: localToday(), adaptedDate: openSummary.adapted.date, upcomingDates: upcomingDatesFor(openSummary, monthOf(date)), windows: windowsForPanel(openDoc, openSummary, monthOf(date)), boundaries: openSummary.phase.boundaries, periodLength: openSummary.phase.periodLength, sigma: openSummary.phase.sigma, }), caveat: openSummary.phase.caveat, })',
       'renderMonthPicker({ month: viewMonth, range: monthRange(openDoc, localToday()), })',
-      'renderEditor(dayDetail(openDoc, date, { todayISO: localToday(), adaptedDate: openSummary.adapted.date, upcomingDates: upcomingDatesFor(openSummary, monthOf(date)), windows: windowsFor(openDoc, openSummary, monthOf(date)), }))',
+      'renderEditor(dayDetail(openDoc, date, { todayISO: localToday(), adaptedDate: openSummary.adapted.date, upcomingDates: upcomingDatesFor(openSummary, monthOf(date)), windows: windowsForPanel(openDoc, openSummary, monthOf(date)), boundaries: openSummary.phase.boundaries, periodLength: openSummary.phase.periodLength, sigma: openSummary.phase.sigma, }))',
       "renderShareCard({ state, fingerprint: state.key === null ? '' : await fingerprint(state.key), ownerUid: state.identity === null ? null : state.identity.uid, })",
       "renderViewerHeader({ scope: null, updatedAt: null, label: '', uid: viewerRecordData.identity.uid })",
       "renderViewerHeader({ scope, updatedAt, label: 'her', uid: viewerRecordData.identity.uid }) + renderSummary(summary)",
       'renderCalendar(grid, { caveat: viewerSummary === null ? null : viewerSummary.phase.caveat, })',
-      'renderDay({ ...dayDetail(viewerShared.doc, viewerDate, { todayISO: localToday(), adaptedDate: viewerSummary === null ? null : viewerSummary.adapted.date, upcomingDates: viewerSummary === null ? [] : upcomingDatesFor(viewerSummary, monthOf(viewerDate)), windows: viewerSummary === null ? [] : windowsFor(viewerShared.doc, viewerSummary, monthOf(viewerDate)), }), caveat: viewerSummary === null ? null : viewerSummary.phase.caveat, }, { canEdit: false })',
+      'renderDay({ ...dayDetail(viewerShared.doc, viewerDate, { todayISO: localToday(), adaptedDate: viewerSummary === null ? null : viewerSummary.adapted.date, upcomingDates: viewerSummary === null ? [] : upcomingDatesFor(viewerSummary, monthOf(viewerDate)), windows: viewerSummary === null ? [] : windowsForPanel(viewerShared.doc, viewerSummary, monthOf(viewerDate)), boundaries: viewerSummary === null ? [] : viewerSummary.phase.boundaries, periodLength: viewerSummary === null ? null : viewerSummary.phase.periodLength, sigma: viewerSummary === null ? null : viewerSummary.phase.sigma, }), caveat: viewerSummary === null ? null : viewerSummary.phase.caveat, }, { canEdit: false })',
       'renderEpisodes(openDoc.birthControl)',
       'renderEpisodeForm({ episode: null, index: null })',
       'renderSwitchForm({ current: (openDoc.birthControl ?? []).find(episode => episode.endedOn === null) ?? null, todayISO: localToday(), })',
@@ -526,13 +526,6 @@ describe('phases and ovulation across every month', () => {
     expect(upcomingDatesFor(plain, '2015-04')).toContain('2015-04-23');
   });
 
-  // Present-now assertion: Task 9 must DELETE THIS TEST together with the
-  // temporary projected-cycle filter it guards. Without it the filter could
-  // survive and leave projected windows invisible with every test green.
-  it('TODO(Task 9): the temporary projected-window filter in summary.js is still in place', () => {
-    expect(readFileSync(join(root, 'src/summary.js'), 'utf8')).toContain('TODO(Task 9)');
-  });
-
   it('builds the windows through the one shared builder', () => {
     const body = functionBody(app(), 'windowsForPanel');
     expect(body, 'windowsForPanel').not.toBeNull();
@@ -660,6 +653,11 @@ describe('phases and ovulation across every month', () => {
     expect(current.cycleStart).toBe('2015-02-26');
     expect(current.fromTest).toBe(true);
     expect(current.testedOn).toBe('2015-03-05');
+    // The current window is the test's own, recentred on the surge day (03-05,
+    // from four days earlier); the move to 03-19 does not touch it. (The
+    // 03-12 / 03-08 figures belong to the unmoved 03-26 arithmetic, not here.)
+    expect(current.descent).toBe('2015-03-05');
+    expect(current.from).toBe('2015-03-01');
     // Projection 1 starts at the moved date, not 28 days past the anchor (03-26).
     expect(first.cycleStart).toBe('2015-03-19');
     // Its next start is one length later (04-16): descent 04-02, window 03-29..04-03.
@@ -671,7 +669,7 @@ describe('phases and ovulation across every month', () => {
     for (const name of ['drawViewerCalendar', 'drawViewerDay']) {
       const body = functionBody(app(), name);
       expect(body, name).not.toMatch(/\?\s*\[\]\s*:\s*\[\]/);
-      expect(body, name).toMatch(/:\s*windowsFor\(viewerShared\.doc, viewerSummary,/);
+      expect(body, name).toMatch(/:\s*windowsFor(Panel)?\(viewerShared\.doc, viewerSummary,/);
       expect(body, name).toMatch(/:\s*upcomingDatesFor\(viewerSummary,/);
     }
   });
@@ -680,7 +678,45 @@ describe('phases and ovulation across every month', () => {
     for (const name of ['drawCalendar', 'selectDay', 'openEditor']) {
       const body = functionBody(app(), name);
       expect(body, name).toMatch(/upcomingDatesFor\(/);
-      expect(body, name).toMatch(/windowsFor\(/);
+      expect(body, name).toMatch(/windowsFor(Panel)?\(/);
+    }
+  });
+
+  it('feeds the day panel the phase inputs at every call site', () => {
+    for (const fn of ['selectDay', 'openEditor', 'drawViewerDay']) {
+      const body = functionBody(app(), fn);
+      expect(body, fn).toMatch(/boundaries:/);
+      expect(body, fn).toMatch(/periodLength:/);
+      expect(body, fn).toMatch(/sigma:/);
+    }
+  });
+
+  it('reads the phase inputs from the summary, never rebuilding them at a call site', () => {
+    for (const fn of ['selectDay', 'openEditor']) {
+      expect(functionBody(app(), fn), fn).toMatch(/openSummary\.phase\.boundaries/);
+    }
+    expect(functionBody(app(), 'drawViewerDay')).toMatch(/viewerSummary\.phase\.boundaries/);
+    for (const fn of ['selectDay', 'openEditor', 'drawViewerDay']) {
+      expect(functionBody(app(), fn), fn).not.toMatch(/cycleBoundaries\(/);
+    }
+  });
+
+  it('gives the viewer his own boundaries, not hers', () => {
+    const body = functionBody(app(), 'drawViewerDay');
+    expect(body).toMatch(/viewerShared\.doc/);
+    expect(body).not.toMatch(/openDoc/);
+    expect(body).not.toMatch(/openSummary/);
+    expect(body).toMatch(/viewerSummary === null/);
+  });
+
+  it('feeds the panels unfiltered windows and the grids filtered ones', () => {
+    for (const fn of ['selectDay', 'openEditor', 'drawViewerDay']) {
+      expect(functionBody(app(), fn), fn).toMatch(/windowsForPanel\(/);
+    }
+    for (const fn of ['drawCalendar', 'drawViewerCalendar']) {
+      const body = functionBody(app(), fn);
+      expect(body, fn).toMatch(/windowsFor\(/);
+      expect(body, fn).not.toMatch(/windowsForPanel\(/);
     }
   });
 

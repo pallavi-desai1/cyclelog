@@ -1,10 +1,10 @@
 import { buildCycles, currentCycle, isNoMethod } from './cycles.js';
-import { cycleStats } from './stats.js';
+import { cycleStats, medianPeriodLength } from './stats.js';
 import { predict } from './predict.js';
 import { currentEpisode, naturalCycles } from './episodes.js';
 import { divergenceSeries, meanShift, meanShiftByEpisode } from './divergence.js';
-import { diffDays } from './dates.js';
-import { cycleWindows, phaseAt, cycleBoundaries } from './phase.js';
+import { diffDays, addDays } from './dates.js';
+import { cycleWindows, phaseAt, cycleBoundaries, HORIZON_MONTHS } from './phase.js';
 
 export const FIXED_CAVEAT = 'Fertile days are predicted from your own past cycle lengths. '
   + 'This is not contraception \u2014 a day without a mark is not a safe day.';
@@ -62,21 +62,24 @@ export function settlingAfterMethod(doc, cycles, todayISO) {
   return since.length < SETTLING_CYCLES;
 }
 
-function phaseBlock(doc, adapted, current, todayISO, settling) {
-  // Behaviour-preserving for now: today is the reference point, so a late
-  // period keeps today in the current cycle, and the far horizon matches the
-  // '9999-12-31' below. Task 9 rewrites this function.
-  // TODO(Task 9): drop the projected filter below; projections are not drawn yet.
+// The ONE place the cycle boundaries are built for the day panels and the
+// phase name: they are exposed on the block, with the period length and sigma
+// that go with them, so no call site rebuilds them. The windows here are NOT
+// cut at the drawn horizon: the name and the contraceptive caveat must not
+// stop at the third projected cycle even though the grid stops colouring there.
+function phaseBlock(doc, adapted, current, todayISO, settling, cycles) {
   const boundaries = cycleBoundaries(doc, {
     origin: adapted.available ? adapted.anchor : null,
     length: adapted.available ? adapted.length : null,
-    horizonISO: '9999-12-31',
+    horizonISO: addDays(todayISO, 31 * HORIZON_MONTHS),
+    firstNext: adapted.available && adapted.fromTest === true ? adapted.date : null,
   });
   const windows = cycleWindows(doc, {
-    boundaries: boundaries.filter(b => b.source !== 'projected'),
+    boundaries,
     fromISO: '0000-01-01', toISO: '9999-12-31',
   });
-  const name = phaseAt(doc, todayISO, { boundaries, periodLength: null, asOfISO: todayISO, windows });
+  const periodLength = medianPeriodLength(cycles, doc);
+  const name = phaseAt(doc, todayISO, { boundaries, periodLength, asOfISO: todayISO, windows });
   const w = windows.find(x => x.cycleStart === current?.start) ?? null;
   return {
     name,
@@ -84,6 +87,9 @@ function phaseBlock(doc, adapted, current, todayISO, settling) {
     window: w === null ? null : { from: w.from, descent: w.descent, to: w.to },
     fromTest: w === null ? false : w.fromTest,
     caveat: { fixed: FIXED_CAVEAT, uncertainty: uncertaintyCaveat(adapted, settling) },
+    boundaries,
+    periodLength,
+    sigma: adapted.available ? adapted.sigma : null,
   };
 }
 
@@ -153,7 +159,7 @@ export function buildSummary(doc, todayISO) {
 
     headline: headlineFor(adapted),
 
-    phase: phaseBlock(doc, adapted, current, todayISO, settlingAfterMethod(doc, cycles, todayISO)),
+    phase: phaseBlock(doc, adapted, current, todayISO, settlingAfterMethod(doc, cycles, todayISO), cycles),
 
     adapted: {
       available: adapted.available,

@@ -708,7 +708,10 @@ function selectDay(date) {
       todayISO: localToday(),
       adaptedDate: openSummary.adapted.date,
       upcomingDates: upcomingDatesFor(openSummary, monthOf(date)),
-      windows: windowsFor(openDoc, openSummary, monthOf(date)),
+      windows: windowsForPanel(openDoc, openSummary, monthOf(date)),
+      boundaries: openSummary.phase.boundaries,
+      periodLength: openSummary.phase.periodLength,
+      sigma: openSummary.phase.sigma,
     }),
     caveat: openSummary.phase.caveat,
   });
@@ -728,7 +731,10 @@ function openEditor(date) {
     todayISO: localToday(),
     adaptedDate: openSummary.adapted.date,
     upcomingDates: upcomingDatesFor(openSummary, monthOf(date)),
-    windows: windowsFor(openDoc, openSummary, monthOf(date)),
+    windows: windowsForPanel(openDoc, openSummary, monthOf(date)),
+    boundaries: openSummary.phase.boundaries,
+    periodLength: openSummary.phase.periodLength,
+    sigma: openSummary.phase.sigma,
   }));
 }
 
@@ -1376,7 +1382,10 @@ function drawViewerDay() {
       todayISO: localToday(),
       adaptedDate: viewerSummary === null ? null : viewerSummary.adapted.date,
       upcomingDates: viewerSummary === null ? [] : upcomingDatesFor(viewerSummary, monthOf(viewerDate)),
-      windows: viewerSummary === null ? [] : windowsFor(viewerShared.doc, viewerSummary, monthOf(viewerDate)),
+      windows: viewerSummary === null ? [] : windowsForPanel(viewerShared.doc, viewerSummary, monthOf(viewerDate)),
+      boundaries: viewerSummary === null ? [] : viewerSummary.phase.boundaries,
+      periodLength: viewerSummary === null ? null : viewerSummary.phase.periodLength,
+      sigma: viewerSummary === null ? null : viewerSummary.phase.sigma,
     }),
     caveat: viewerSummary === null ? null : viewerSummary.phase.caveat,
   }, { canEdit: false });

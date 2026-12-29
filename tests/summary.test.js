@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import { days, buildSummary, uncertaintyCaveat } from '../src/summary.js';
 import { addDays } from '../src/dates.js';
@@ -460,6 +461,44 @@ describe('summary.phase', () => {
     expect(s.phase.window).toEqual({ from: '2015-03-08', descent: '2015-03-12', to: '2015-03-13' });
     expect(s.phase.fromTest).toBe(false);
     expect(s.adapted.date).toBe('2015-03-26');
+  });
+
+  it('exposes the boundaries, period length and sigma the day panels read', () => {
+    const d = {
+      spans: [
+        { start: '2015-01-01', end: '2015-01-05' }, { start: '2015-01-29', end: '2015-02-02' },
+        { start: '2015-02-26', end: '2015-03-02' },
+      ],
+    };
+    const s = buildSummary(d, '2015-03-12');
+    const proj = s.phase.boundaries.filter(b => b.source === 'projected');
+    // Projections are kept, not filtered: first at anchor + 28, many beyond the drawn three.
+    expect(proj[0]).toMatchObject({ start: '2015-03-26', index: 1 });
+    expect(proj.length).toBeGreaterThan(12);
+    expect(s.phase.boundaries.filter(b => b.source === 'current')).toHaveLength(1);
+    expect(s.phase.periodLength).toBe(5);
+    expect(s.phase.sigma).toBe(s.adapted.sigma);
+    expect(s.phase.sigma).not.toBeNull();
+  });
+
+  it('keeps no temporary projected-cycle filter or marker in phaseBlock', () => {
+    const src = readFileSync(new URL('../src/summary.js', import.meta.url), 'utf8');
+    expect(src).not.toMatch(/source\s*!==\s*'projected'/);
+    expect(src).not.toContain('TODO(Task 9)');
+  });
+
+  it('has no period block, and no sigma, when nothing is known', () => {
+    const s = buildSummary({}, '2015-03-01');
+    expect(s.phase.periodLength).toBeNull();
+    expect(s.phase.sigma).toBeNull();
+    expect(s.phase.boundaries).toEqual([]);
+  });
+
+  it('re-bases the exposed projections on a test-moved date', () => {
+    const d = pdoc();
+    d.days = { '2015-03-16': { tests: { ovulation: 'positive' } } };
+    const first = buildSummary(d, '2015-03-16').phase.boundaries.find(b => b.index === 1);
+    expect(first.start).toBe('2015-03-30');
   });
 
   it('always carries the fixed caveat, verbatim', () => {

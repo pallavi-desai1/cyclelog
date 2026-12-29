@@ -338,6 +338,10 @@ describe('service worker', () => {
     expect(sw()).toMatch(/const CACHE_NAME = `cyclelog-\$\{CACHE_VERSION\}`/);
   });
 
+  it('ships the projected-phases build under a new cache version', () => {
+    expect(sw()).toMatch(/const CACHE_VERSION = '24'/);
+  });
+
   // Review Focus 5: a module left out of the precache list is a module the
   // app cannot load offline — and one the cache will keep serving stale if
   // it was cached under an older name.
