@@ -443,6 +443,15 @@ describe('the day panel', () => {
       expect(html.match(/class="caveat"/g)).toHaveLength(1);
     });
 
+    it('prints the caveat once on a fertile-phase day whose window the call site did not pass', () => {
+      const html = renderDay(future({ phase: 'fertile', isFertile: false, caveat: { fixed: 'FIXED', uncertainty: null } }));
+      expect(text(html)).toContain('Predicted phase — Fertile window');
+      expect(html.match(/class="caveat"/g)).toHaveLength(1);
+      expect(html.match(/FIXED/g)).toHaveLength(1);
+      // and with no caveat passed at all, it still fails safe to the fixed warning
+      expect(renderDay(future({ phase: 'fertile', isFertile: false })).match(/class="caveat"/g)).toHaveLength(1);
+    });
+
     it('a past fertile day keeps the calendar\'s own wording', () => {
       expect(renderDay(detail({ phase: 'fertile', cycleSource: 'logged' }))).toContain('Fertile window, predicted');
     });

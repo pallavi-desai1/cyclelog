@@ -267,6 +267,14 @@ export function renderDay(detail, { canEdit = true } = {}) {
       parts.push(line('', `This window was moved by a positive ovulation test${on}`));
     }
     parts.push(caveatParagraph(detail.caveat));
+  } else if (detail.phase === 'fertile') {
+    // Deliberate fail-safe, a second line behind the wiring: the phase line
+    // above can say "Fertile window" on a day whose window the call site did
+    // not hand to dayDetail (isFertile is only "a window in the list covers
+    // this day"; phase falls back to arithmetic). The caveat must not depend
+    // on which window list a call site happened to pass, so it prints here
+    // too. Once only: this branch is the isFertile-false half.
+    parts.push(caveatParagraph(detail.caveat));
   }
   if (detail.method !== null) {
     parts.push(line('Method', `${escapeHtml(detail.method.method)} since ${escapeHtml(detail.method.startedOn)}`));
